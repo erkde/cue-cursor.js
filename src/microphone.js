@@ -28,9 +28,10 @@ export class Microphone {
     await context?.close();
   }
 
-  constructor({ sampleRate, bufferSeconds }) {
+  constructor({ sampleRate, bufferSeconds, onAudio }) {
     this.sampleRate = sampleRate;
     this.buffer = new Float32Array(sampleRate * bufferSeconds);
+    this.onAudio = onAudio ?? null;
     this.writeIndex = 0;
     this.total = 0;
     this.context = null;
@@ -81,6 +82,7 @@ export class Microphone {
       this.writeIndex = (this.writeIndex + 1) % this.buffer.length;
     }
     this.total += samples.length;
+    this.onAudio?.(samples);
   }
 
   latest(seconds) {

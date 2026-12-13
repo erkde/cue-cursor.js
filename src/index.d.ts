@@ -18,6 +18,9 @@ export interface CueModelProgress {
 export interface CueModelResult {
   text: string;
   inferenceMs?: number;
+  audioMs?: number;
+  lineId?: string;
+  isFinal?: boolean;
 }
 
 export interface CueModelInput {
@@ -39,6 +42,31 @@ export interface CueModel {
     listener: (event: CueModelDiagnosticEvent) => void,
   ): void;
 }
+
+export interface CueStreamingModelInput {
+  readonly mode: 'streaming';
+  readonly sampleRate: number;
+}
+
+export interface CueStreamingModel {
+  readonly input: CueStreamingModelInput;
+  prepare(options?: { onProgress?: (progress: CueModelProgress) => void }): Promise<void>;
+  startStream(options?: {
+    onResult?: (result: CueModelResult) => void;
+    onError?: (error: unknown) => void;
+  }): Promise<void>;
+  addAudio(audio: Float32Array): void;
+  stopStream(): Promise<void>;
+  dispose(): Promise<void>;
+  terminate?(): void;
+  addEventListener?(type: 'diagnostic', listener: (event: CueModelDiagnosticEvent) => void): void;
+  removeEventListener?(
+    type: 'diagnostic',
+    listener: (event: CueModelDiagnosticEvent) => void,
+  ): void;
+}
+
+export type CueCompatibleModel = CueModel | CueStreamingModel;
 
 export type CueDiagnostic =
   | {
@@ -72,6 +100,11 @@ export type CueDiagnostic =
       readonly audioMs: number;
       readonly outcome: 'empty' | 'duplicate' | 'transcript' | 'discarded';
       readonly moved: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly kind: 'stream-pass';
+      readonly inferenceMs: number;
     }
   | {
       readonly version: 1;
@@ -176,4 +209,4 @@ export interface Cue extends EventTarget {
   addEventListener(type: 'diagnostic', listener: (event: CueDiagnosticEvent) => void): void;
 }
 
-export function createCue(options: { script?: CueScript; model: CueModel }): Cue;
+export function createCue(options: { script?: CueScript; model: CueCompatibleModel }): Cue;

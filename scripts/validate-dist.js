@@ -4,6 +4,7 @@ import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DIST_DIRECTORY = new URL('../dist/', import.meta.url);
+const PACKAGE_MANIFEST = new URL('../package.json', import.meta.url);
 const MAX_JAVASCRIPT_BYTES = 2 * 1024 * 1024;
 const IMPORT_PATTERNS = [
   /\bimport\s*(?:[^"'();]*?\s+from\s*)?(["'])([^"']+)\1/g,
@@ -30,6 +31,11 @@ function isBareSpecifier(specifier) {
 }
 
 const directoryPath = fileURLToPath(DIST_DIRECTORY);
+const packageManifest = JSON.parse(await readFile(PACKAGE_MANIFEST, 'utf8'));
+const declaredPackages = new Set([
+  ...Object.keys(packageManifest.dependencies ?? {}),
+  ...Object.keys(packageManifest.peerDependencies ?? {}),
+]);
 const files = (await filesWithin(directoryPath)).filter((path) =>
   ['.js', '.mjs'].includes(extname(path)),
 );
@@ -47,7 +53,10 @@ for (const path of files) {
   }
   for (const pattern of IMPORT_PATTERNS) {
     for (const match of contents.matchAll(pattern)) {
-      if (isBareSpecifier(match[2])) {
+      const packageName = match[2].startsWith('@')
+        ? match[2].split('/').slice(0, 2).join('/')
+        : match[2].split('/')[0];
+      if (isBareSpecifier(match[2]) && !declaredPackages.has(packageName)) {
         failures.push(`${name}: contains unresolved import ${JSON.stringify(match[2])}`);
       }
     }

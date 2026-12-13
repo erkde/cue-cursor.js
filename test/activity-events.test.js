@@ -2,6 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createCue } from '../src/index.js';
+import { Microphone } from '../src/microphone.js';
+
+test('publishes a streaming final once when the partial text is unchanged', async (t) => {
+  t.mock.method(Microphone, 'prime', async () => {});
+  t.mock.method(Microphone.prototype, 'start', async () => {});
+  let emit;
+  const cue = createCue({
+    script: 'alpha bravo charlie delta',
+    model: {
+      input: { mode: 'streaming', sampleRate: 16_000 },
+      async prepare() {},
+      async startStream({ onResult }) {
+        emit = onResult;
+      },
+      addAudio() {},
+      async stopStream() {},
+      async dispose() {},
+    },
+  });
+  t.after(() => cue.destroy());
+  const events = [];
+  cue.addEventListener('transcript', ({ detail }) => events.push(detail.isFinal));
+  await cue.start();
+  for (const isFinal of [false, false, true, true]) {
+    emit({ lineId: '1', text: 'alpha bravo charlie', isFinal });
+  }
+  assert.deepEqual(events, [false, true]);
+});
 
 class FakeAudioNode {
   connect(target) {

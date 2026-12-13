@@ -170,6 +170,53 @@ Termination permanently destroys that Cue instance. If the page is restored
 from the back/forward cache, create a new instance during `pageshow` before
 listening again.
 
+## Moonshine Streaming (0.2.0)
+
+Use the streaming adapter to follow partial transcripts from Moonshine Tiny English
+in a browser worker. Use HTTPS or localhost for microphone capture. Serve your page
+with the following response headers, including in production:
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+For Vite, add the included worker and WASM plugin to your app's configuration.
+The headers below also enable cross-origin isolation during development and preview.
+
+```js
+import { defineConfig } from 'vite';
+import { cueStreaming } from 'cue-cursor.js/vite';
+
+const headers = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
+export default defineConfig({
+  plugins: [cueStreaming()],
+  server: { headers },
+  preview: { headers },
+});
+```
+
+```js
+import { createCue } from 'cue-cursor.js';
+import { moonshineStreaming } from 'cue-cursor.js/models/moonshine-streaming';
+
+const cue = createCue({
+  script: 'Start here and follow the words as you read.',
+  model: moonshineStreaming(),
+});
+cue.addEventListener('positionchange', ({ detail }) => highlightWord(detail.position));
+startButton.onclick = () => cue.start();
+stopButton.onclick = () => cue.stop();
+```
+
+The first preparation downloads model files from the Moonshine catalog. You can
+supply a URL map with `modelFiles` for self-hosting. The stream accepts mono
+16 kHz audio by default and requests updates every 0.5 seconds.
+
 ## Moonshine model
 
 Importing the adapter directly keeps the model boundary explicit:

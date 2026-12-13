@@ -1,6 +1,6 @@
 {
   "name": "cue-cursor.js",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "A browser library for building voice-following teleprompters",
   "keywords": [
     "teleprompter",
@@ -44,13 +44,20 @@
     "./models/moonshine": {
       "types": "./src/models/moonshine.d.ts",
       "import": "./dist/models/moonshine.js"
-    }
+    },
+    "./models/moonshine-streaming": {
+      "types": "./src/models/moonshine-streaming.d.ts",
+      "import": "./dist/models/moonshine-streaming.js"
+    },
+    "./vite": "./vite/streaming.js"
   },
   "files": [
     "dist",
     "src/index.d.ts",
     "src/models/index.d.ts",
-    "src/models/moonshine.d.ts"
+    "src/models/moonshine.d.ts",
+    "src/models/moonshine-streaming.d.ts",
+    "vite/streaming.js"
   ],
   "scripts": {
     "dev": "vite demo",
@@ -68,5 +75,8 @@
     "eslint": "10.15.0",
     "prettier": "3.10.1",
     "vite": "^8.3.5"
+  },
+  "dependencies": {
+    "@moonshine-ai/moonshine-wasm": "0.1.6"
   }
 }

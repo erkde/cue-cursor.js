@@ -14,11 +14,17 @@ export default defineConfig({
     format: 'es',
   },
   build: {
+    // Leave Moonshine's runtime to the consuming app's bundler. Its module
+    // worker must be emitted as a worker chunk, rather than inlined as data.
+    rollupOptions: {
+      external: ['@moonshine-ai/moonshine-wasm'],
+    },
     lib: {
       entry: {
         cue: 'src/index.js',
         models: 'src/models/index.js',
         'models/moonshine': 'src/models/moonshine.js',
+        'models/moonshine-streaming': 'src/models/moonshine-streaming.js',
       },
       formats: ['es'],
       fileName: (_, entryName) => `${entryName}.js`,
