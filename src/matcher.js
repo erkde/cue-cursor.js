@@ -81,6 +81,7 @@ export class Matcher {
 
     const rowCount = spoken.length;
     const columnCount = window.length;
+    const cursorColumn = previousPosition - lo + 1;
     let previous = new Float32Array(columnCount + 1);
     let current = new Float32Array(columnCount + 1);
     let finalCandidate = null;
@@ -95,7 +96,14 @@ export class Matcher {
         const score = similarity(spoken[row - 1], window[column - 1]);
         const diagonal = previous[column - 1] + (score > 0 ? MATCH * score : MISMATCH);
         current[column] = Math.max(0, diagonal, previous[column] + GAP, current[column - 1] + GAP);
-        if (current[column] > rowBest) {
+        // On equal scores prefer the nearest endpoint. Scanning left to right
+        // gives the forward match priority when distances are equal too.
+        if (
+          current[column] > rowBest ||
+          (current[column] === rowBest &&
+            rowBest > 0 &&
+            Math.abs(column - cursorColumn) <= Math.abs(rowBestColumn - cursorColumn))
+        ) {
           rowBest = current[column];
           rowBestColumn = column;
         }

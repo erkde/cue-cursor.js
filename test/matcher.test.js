@@ -71,3 +71,22 @@ test('seek clamps and reanchors the matcher', () => {
   assert.equal(matcher.seek(-10), 0);
   assert.equal(matcher.seek(999), SCRIPT.length - 1);
 });
+
+test('repeated phrases stay near the cursor as partial transcripts grow', () => {
+  const matcher = new Matcher(
+    'we are going home after the long day of meetings and then we are going north'.split(' '),
+  );
+  matcher.seek(11);
+  assert.equal(matcher.feed('we are'), 13);
+  assert.equal(matcher.feed('we are'), 13);
+  assert.equal(matcher.feed('we are going'), 14);
+  assert.equal(matcher.feed('we are going north'), 15);
+  // Stronger evidence still allows a deliberate reread.
+  assert.equal(matcher.feed('we are going home'), 3);
+});
+
+test('equally distant matching endpoints favor forward movement', () => {
+  const matcher = new Matcher('we are here and we are ready'.split(' '));
+  matcher.seek(3);
+  assert.equal(matcher.feed('we are'), 5);
+});
