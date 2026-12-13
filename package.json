@@ -74,7 +74,7 @@
     "@huggingface/transformers": "4.3.2",
     "eslint": "10.15.0",
     "prettier": "3.10.2",
-    "vite": "^8.3.5"
+    "vite": "^8.4.1"
   },
   "dependencies": {
     "@moonshine-ai/moonshine-wasm": "0.1.6"
