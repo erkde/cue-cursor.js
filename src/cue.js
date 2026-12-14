@@ -334,6 +334,8 @@ export class Cue extends EventTarget {
 
   async #startModelStream() {
     if (!isStreamingModel(this.#model) || this.#streamActive) return;
+    this.#lastTranscriptKey = '';
+    this.#matcher.resetContext();
     const generation = ++this.#streamGeneration;
     await this.#model.startStream({
       onResult: (result) => {
@@ -440,7 +442,10 @@ export class Cue extends EventTarget {
     }
     this.#lastTranscriptKey = transcriptKey;
     const positionVersion = this.#positionVersion;
-    const match = this.#matcher.feedWithResult(text);
+    const match = this.#matcher.feedWithResult(
+      text,
+      isStreamingModel(this.#model) ? result : undefined,
+    );
     this.#emit('transcript', {
       ...result,
       match: Object.freeze({ ...match }),

@@ -37,14 +37,22 @@ const MATCH = 2;
 const GAP = -0.7;
 const MISMATCH = -1;
 const BACK_TOLERANCE = 8;
+const MAX_WORDS = 14;
 
 export class Matcher {
+  #history = [];
+
   constructor(tokens) {
     this.tokens = tokens;
     this.cursor = 0;
   }
 
+  resetContext() {
+    this.#history = [];
+  }
+
   seek(position) {
+    this.resetContext();
     if (!this.tokens.length) return null;
     this.cursor = Math.max(0, Math.min(this.tokens.length - 1, Math.round(position)));
     return this.cursor;
@@ -55,9 +63,41 @@ export class Matcher {
     return result.outcome === 'unmatched' ? null : result.position;
   }
 
-  feedWithResult(text) {
+  feedWithResult(text, { lineId, isFinal } = {}) {
+    const words = text.split(/\s+/).map(normalizeWord).filter(Boolean).slice(-MAX_WORDS);
+    if (lineId == null) {
+      this.resetContext();
+      return this.#align(words);
+    }
+
+    // Partials replace the current line. Only finalized words carry over to
+    // another line, and a revised final must not count its earlier text twice.
+    const prior = this.#history.filter((entry) => entry.lineId !== lineId);
+    const spoken = prior
+      .map((entry) => entry.word)
+      .concat(words)
+      .slice(-MAX_WORDS);
+    if (isFinal) {
+      this.#history = prior.concat(words.map((word) => ({ lineId, word }))).slice(-MAX_WORDS);
+    }
+    if (!words.length) return this.#align(words);
+    return this.#align(spoken, words.length === 1);
+  }
+
+  #canAdvance(spoken, position) {
+    const step = position - this.cursor;
+    if (step === 1) return similarity(spoken.at(-1), this.tokens[position]) > 0;
+    // After a missed word, require two new exact words before catching up.
+    return (
+      step >= 3 &&
+      step <= 5 &&
+      spoken.at(-2) === this.tokens[position - 1] &&
+      spoken.at(-1) === this.tokens[position]
+    );
+  }
+
+  #align(spoken, singleWord = false) {
     const previousPosition = this.cursor;
-    const spoken = text.split(/\s+/).map(normalizeWord).filter(Boolean).slice(-14);
     if (spoken.length < 2) {
       return {
         previousPosition,
@@ -127,7 +167,8 @@ export class Matcher {
       : confident(prefixCandidate)
         ? prefixCandidate
         : null;
-    if (!candidate) {
+    const candidatePosition = candidate ? lo + candidate.column - 1 : null;
+    if (candidatePosition == null || (singleWord && !this.#canAdvance(spoken, candidatePosition))) {
       return {
         previousPosition,
         candidatePosition: null,
@@ -136,7 +177,6 @@ export class Matcher {
       };
     }
 
-    const candidatePosition = lo + candidate.column - 1;
     if (
       candidatePosition < previousPosition &&
       previousPosition - candidatePosition <= BACK_TOLERANCE

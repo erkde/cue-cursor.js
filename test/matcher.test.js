@@ -90,3 +90,52 @@ test('equally distant matching endpoints favor forward movement', () => {
   matcher.seek(3);
   assert.equal(matcher.feed('we are'), 5);
 });
+
+test('only finalized words from other identified lines provide context', () => {
+  for (const [text, isFinal, nextId, word] of [
+    ['alpha bravo', false, '2', 'charlie'],
+    ['alpha bravo', true, '1', 'charlie'],
+    ['alpha bravo', true, undefined, 'charlie'],
+  ]) {
+    const matcher = fresh();
+    matcher.feedWithResult(text, { lineId: '1', isFinal });
+    assert.equal(matcher.cursor, 1);
+    assert.equal(matcher.feedWithResult(word, { lineId: nextId }).outcome, 'unmatched');
+  }
+});
+
+test('slow reading advances across isolated words including a spelling error', () => {
+  const matcher = new Matcher('your browser caches it for next time'.split(' '));
+  for (const [index, text] of 'your browser cashes it for next time'.split(' ').entries()) {
+    const lineId = String(index);
+    for (const isFinal of [false, true]) {
+      assert.equal(matcher.feedWithResult(text, { lineId, isFinal }).position, index);
+    }
+  }
+});
+
+test('a revised partial replaces the earlier words, including before finalization', () => {
+  const matcher = fresh();
+  matcher.feedWithResult('alpha', { lineId: '1', isFinal: true });
+  matcher.feedWithResult('unrelated words', { lineId: '2' });
+  assert.equal(matcher.feedWithResult('bravo', { lineId: '2', isFinal: true }).position, 1);
+  assert.equal(matcher.feedWithResult('charlie', { lineId: '3' }).position, 2);
+});
+
+test('a lone word cannot jump over the expected word or move backwards', () => {
+  const matcher = fresh();
+  matcher.feedWithResult('alpha bravo charlie delta', { lineId: '1', isFinal: true });
+  assert.equal(matcher.feedWithResult('foxtrot', { lineId: '2' }).position, 3);
+  assert.equal(matcher.feedWithResult('echo', { lineId: '2' }).position, 4);
+});
+
+test('isolated words recover after a misrecognition once two new words agree', () => {
+  const matcher = new Matcher('your browser caches it for next time'.split(' '));
+  const positions = 'your browser nonsense it for next time'
+    .split(' ')
+    .map(
+      (text, index) =>
+        matcher.feedWithResult(text, { lineId: String(index), isFinal: true }).position,
+    );
+  assert.deepEqual(positions, [0, 1, 1, 1, 4, 5, 6]);
+});

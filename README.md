@@ -127,6 +127,14 @@ The outcomes are:
 `candidatePosition` is where the transcript matched. `position` is where Cue
 actually left the cursor. They differ for a `held` result.
 
+When several passages score equally, Cue prefers the match nearest the cursor.
+If two matches are equally close, it prefers the one ahead.
+
+For streaming results with a `lineId`, Cue matches up to 14 words across the
+current line and recent finalized lines. A partial revision replaces the current
+line for matching. Transcript events still contain only the current line's text.
+Seeking, replacing the script, or starting a new stream clears this context.
+
 ### Reading-session timelines
 
 Every browser event includes a monotonic `timeStamp`. Applications can combine
@@ -170,7 +178,7 @@ Termination permanently destroys that Cue instance. If the page is restored
 from the back/forward cache, create a new instance during `pageshow` before
 listening again.
 
-## Moonshine Streaming (0.2.0)
+## Moonshine Streaming
 
 Use the streaming adapter to follow partial transcripts from Moonshine Tiny English
 in a browser worker. Use HTTPS or localhost for microphone capture. Serve your page

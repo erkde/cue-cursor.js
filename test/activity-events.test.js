@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { createCue } from '../src/index.js';
 import { Microphone } from '../src/microphone.js';
 
-test('publishes a streaming final once when the partial text is unchanged', async (t) => {
+async function streamingCue(t, script = 'alpha bravo charlie delta') {
   t.mock.method(Microphone, 'prime', async () => {});
   t.mock.method(Microphone.prototype, 'start', async () => {});
   let emit;
   const cue = createCue({
-    script: 'alpha bravo charlie delta',
+    script,
     model: {
       input: { mode: 'streaming', sampleRate: 16_000 },
       async prepare() {},
@@ -22,9 +22,43 @@ test('publishes a streaming final once when the partial text is unchanged', asyn
     },
   });
   t.after(() => cue.destroy());
+  await cue.start();
+  return { cue, emit: (result) => emit(result) };
+}
+
+test('advances on the exact next word across a confirmed streaming boundary', async (t) => {
+  const { cue, emit } = await streamingCue(t, 'alpha bravo charlie charlie delta');
+  const texts = [];
+  cue.addEventListener('positionchange', ({ detail }) => texts.push(detail.transcript));
+  emit({ lineId: '1', text: 'alpha bravo', isFinal: true });
+  emit({ lineId: '2', text: 'Charlie!' });
+  assert.equal(cue.position, 2);
+  emit({ lineId: '2', text: 'Charlie!', isFinal: true });
+  assert.equal(cue.position, 2);
+  assert.deepEqual(texts, ['alpha bravo', 'Charlie!']);
+});
+
+test('single words cannot skip ahead or reuse context after a seek or restart', async (t) => {
+  const { cue, emit } = await streamingCue(t);
+  const anchor = { lineId: '1', text: 'alpha bravo', isFinal: true };
+  emit(anchor);
+  emit({ lineId: '2', text: 'delta' });
+  assert.equal(cue.position, 1);
+  emit(anchor);
+  cue.seek(1);
+  emit({ lineId: '2', text: 'charlie' });
+  assert.equal(cue.position, 1);
+  emit(anchor);
+  await cue.stop();
+  await cue.start();
+  emit({ lineId: '3', text: 'charlie' });
+  assert.equal(cue.position, 1);
+});
+
+test('publishes a streaming final once when the partial text is unchanged', async (t) => {
+  const { cue, emit } = await streamingCue(t);
   const events = [];
   cue.addEventListener('transcript', ({ detail }) => events.push(detail.isFinal));
-  await cue.start();
   for (const isFinal of [false, false, true, true]) {
     emit({ lineId: '1', text: 'alpha bravo charlie', isFinal });
   }
