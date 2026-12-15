@@ -24,6 +24,7 @@ self.Module = {
 self.onunhandledrejection = (event) => fail(event.reason);
 self.onmessage = ({ data }) => {
   try {
+    if (data.type === 'visibility') return setHidden(data.hidden);
     if (data.type === 'stop') {
       stream?.free();
       stream = null;
@@ -67,26 +68,74 @@ self.onmessage = ({ data }) => {
   }
 };
 
-// Preload the parts into one Emscripten data buffer without keeping a
-// second full copy in memory. Each part fits the Workers static asset limit.
+// Keep completed parts in place when a connection drops. A hidden page may
+// suspend the worker, so do not consume the retry budget until it returns.
+let resume;
+function setHidden(hidden) {
+  if (hidden && !resume) {
+    let resolve;
+    const wait = new Promise((done) => {
+      resolve = done;
+    });
+    resume = { wait, resolve };
+  } else if (!hidden && resume) {
+    resume.resolve();
+    resume = null;
+  }
+}
+
+async function download(file, read, integrity) {
+  for (let attempt = 0; ; attempt++) {
+    if (resume) await resume.wait;
+    let status;
+    try {
+      const response = await self.fetch(file, { integrity });
+      status = response.status;
+      if (!response.ok) throw new Error('HTTP ' + status);
+      return await read(response);
+    } catch (error) {
+      if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw error;
+      if (attempt >= 2)
+        throw new Error(
+          'Could not download ' + file + '. Check your connection and press Start to retry.',
+        );
+      await new Promise((done) => {
+        setTimeout(done, 1000 * 2 ** attempt);
+      });
+    }
+  }
+}
+
 async function load() {
-  const manifestResponse = await self.fetch('./manifest.json');
-  if (!manifestResponse.ok) throw new Error('Could not load the Sherpa model manifest');
-  const { parts, totalBytes } = await manifestResponse.json();
+  const { parts, totalBytes } = await download('./manifest.json', (response) => response.json());
   const bytes = new Uint8Array(totalBytes);
   let loadedBytes = 0;
-  for (const { file, size, integrity } of parts) {
-    const response = await self.fetch(file, { integrity });
-    if (!response.ok) throw new Error('Could not load ' + file);
-    const part = new Uint8Array(await response.arrayBuffer());
-    if (part.length !== size) throw new Error('Incomplete Sherpa model part: ' + file);
-    bytes.set(part, loadedBytes);
-    loadedBytes += size;
-    self.postMessage({
-      progress: { phase: 'download', file: 'English Zipformer', loadedBytes, totalBytes },
-    });
+  let next = 0;
+  let offset = 0;
+  // Reserve each destination before awaiting I/O. Responses can arrive in any order.
+  async function fetchParts() {
+    while (next < parts.length) {
+      const { file, size, integrity } = parts[next++];
+      const start = offset;
+      offset += size;
+      await download(
+        file,
+        async (response) => {
+          const part = new Uint8Array(await response.arrayBuffer());
+          if (part.length !== size) throw new Error('Incomplete Sherpa model part: ' + file);
+          bytes.set(part, start);
+        },
+        integrity,
+      );
+      loadedBytes += size;
+      self.postMessage({
+        progress: { phase: 'download', file: 'English Zipformer', loadedBytes, totalBytes },
+      });
+    }
   }
+  await Promise.all([fetchParts(), fetchParts(), fetchParts()]);
   if (loadedBytes !== totalBytes) throw new Error('Incomplete Sherpa model');
+  if (resume) await resume.wait;
   self.Module.getPreloadedPackage = () => bytes.buffer;
   self.postMessage({ progress: { phase: 'warmup' } });
   try {

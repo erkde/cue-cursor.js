@@ -8,7 +8,12 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
   let rejectLoad;
   let failure;
 
+  function syncVisibility() {
+    worker?.postMessage({ type: 'visibility', hidden: globalThis.document?.hidden === true });
+  }
+
   function terminate() {
+    globalThis.document?.removeEventListener('visibilitychange', syncVisibility);
     worker?.terminate();
     worker = null;
     callbacks = null;
@@ -26,6 +31,8 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
         const current = new Worker(workerUrl);
         rejectLoad = reject;
         worker = current;
+        globalThis.document?.addEventListener('visibilitychange', syncVisibility);
+        if (globalThis.document?.hidden) syncVisibility();
         function fail(message) {
           if (worker !== current) return;
           failure = new Error(message);
@@ -40,6 +47,7 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
           if (data.error) return fail(data.error);
           if (data.progress) return onProgress?.(data.progress);
           if (data.ready) {
+            globalThis.document?.removeEventListener('visibilitychange', syncVisibility);
             rejectLoad = null;
             resolve();
           } else if (callbacks && data.id === id) {
