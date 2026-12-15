@@ -290,6 +290,7 @@ export class Cue extends EventTarget {
           if (isStreamingModel(this.#model)) await this.#startModelStream();
           const microphone = new Microphone({
             sampleRate: this.#model.input.sampleRate,
+            chunkMs: this.#model.input.chunkMs,
             bufferSeconds: isStreamingModel(this.#model) ? 0.25 : this.#model.input.windowSeconds,
             onAudio: isStreamingModel(this.#model)
               ? (samples) => this.#onStreamingAudio(microphone, samples)

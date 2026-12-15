@@ -6,7 +6,8 @@ class PcmCapture extends AudioWorkletProcessor {
     this.step = this.inputRate / this.outputRate;
     this.pending = [];
     this.next = 0;
-    this.buffer = new Float32Array(2048);
+    this.chunkSamples = options?.processorOptions?.chunkSamples ?? 2048;
+    this.buffer = new Float32Array(this.chunkSamples);
     this.length = 0;
     this.port.onmessage = (event) => {
       if (event.data?.type !== 'configure') return;
@@ -32,12 +33,12 @@ class PcmCapture extends AudioWorkletProcessor {
       if (this.length === this.buffer.length) {
         const samples = this.buffer;
         this.port.postMessage({ samples }, [samples.buffer]);
-        this.buffer = new Float32Array(2048);
+        this.buffer = new Float32Array(this.chunkSamples);
         this.length = 0;
       }
     }
 
-    const consumed = Math.floor(this.next);
+    const consumed = Math.min(this.pending.length, Math.floor(this.next));
     if (consumed) {
       this.pending.splice(0, consumed);
       this.next -= consumed;

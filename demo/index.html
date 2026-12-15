@@ -16,6 +16,15 @@
       </header>
 
       <section class="controls" aria-label="Demo controls">
+        <label for="model">Recognition model and audio chunk</label>
+        <select id="model">
+          <option value="moonshine">Moonshine · batch</option>
+          <option value="20">Sherpa Zipformer · 20 ms</option>
+          <option value="40">Sherpa Zipformer · 40 ms</option>
+          <option value="80">Sherpa Zipformer · 80 ms</option>
+          <option value="128">Sherpa Zipformer · 128 ms</option>
+        </select>
+        <p id="metrics"></p>
         <label for="script">Script</label>
         <textarea id="script" rows="6">
 Welcome to the cue cursor dot js development demo. This small page has no application framework and no deployment assumptions. When you read these words aloud, the highlighted position should follow your voice.</textarea>

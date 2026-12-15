@@ -2,7 +2,7 @@ const readonly = 'readonly';
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**'],
+    ignores: ['demo/public/sherpa/**', 'dist/**', 'node_modules/**'],
   },
   {
     files: ['**/*.js'],

@@ -136,3 +136,9 @@ button:disabled {
   text-decoration-thickness: 0.08em;
   text-underline-offset: 0.14em;
 }
+select {
+  font: inherit;
+  padding: 0.6rem;
+  border-radius: 0.5rem;
+  max-width: 100%;
+}

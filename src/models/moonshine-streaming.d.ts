@@ -1,6 +1,7 @@
 import type { CueStreamingModel } from '../index.js';
 
 export interface MoonshineStreamingOptions {
+  size?: 'tiny' | 'small';
   language?: string;
   sampleRate?: number;
   updateInterval?: number;

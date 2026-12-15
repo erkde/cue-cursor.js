@@ -23,6 +23,7 @@ export default defineConfig({
       entry: {
         cue: 'src/index.js',
         models: 'src/models/index.js',
+        'models/sherpa-streaming': 'src/models/sherpa-streaming.js',
         'models/moonshine': 'src/models/moonshine.js',
         'models/moonshine-streaming': 'src/models/moonshine-streaming.js',
       },

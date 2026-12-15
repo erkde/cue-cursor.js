@@ -1,3 +1,4 @@
+import { sherpaStreaming } from '../src/models/sherpa-streaming.js';
 import { createCue } from '../src/index.js';
 import { moonshine } from '../src/models/index.js';
 
@@ -9,9 +10,27 @@ const status = document.querySelector('#status');
 const transcript = document.querySelector('#transcript');
 const prompter = document.querySelector('#prompter');
 
+const selector = document.querySelector('#model');
+const metrics = document.querySelector('#metrics');
+const url = new URL(window.location.href);
+const chunkMs = Number(url.searchParams.get('sherpa'));
+const useSherpa = [20, 40, 80, 128].includes(chunkMs);
+selector.value = useSherpa ? String(chunkMs) : 'moonshine';
+scriptInput.value = window.sessionStorage.getItem('cue-demo-script') ?? scriptInput.value;
+selector.addEventListener('change', () => {
+  window.sessionStorage.setItem('cue-demo-script', scriptInput.value);
+  if (selector.value === 'moonshine') url.searchParams.delete('sherpa');
+  else url.searchParams.set('sherpa', selector.value);
+  window.location.assign(url.href);
+});
+function showPass({ audioMs, inferenceMs }) {
+  metrics.textContent =
+    'Audio per decode: ' + audioMs + ' ms · Inference: ' + inferenceMs.toFixed(1) + ' ms';
+}
+
 const cue = createCue({
   script: scriptInput.value,
-  model: moonshine(),
+  model: useSherpa ? sherpaStreaming({ chunkMs, onPass: showPass }) : moonshine(),
 });
 
 let wordElements = [];
@@ -55,12 +74,14 @@ cue.addEventListener('statechange', ({ detail }) => {
 
   const listening = detail.status === 'listening';
   startButton.disabled = listening || detail.status === 'preparing';
+  selector.disabled = startButton.disabled;
   stopButton.disabled = !listening && detail.status !== 'preparing';
   loadButton.disabled = listening || detail.status === 'preparing';
   scriptInput.disabled = listening || detail.status === 'preparing';
 });
 
 cue.addEventListener('transcript', ({ detail }) => {
+  if (!useSherpa) metrics.textContent = 'Inference: ' + detail.inferenceMs.toFixed(1) + ' ms';
   transcript.textContent = detail.text;
 });
 

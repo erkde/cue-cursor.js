@@ -180,8 +180,9 @@ listening again.
 
 ## Moonshine Streaming
 
-Use the streaming adapter to follow partial transcripts from Moonshine Tiny English
-in a browser worker. Use HTTPS or localhost for microphone capture. Serve your page
+Use the streaming adapter to follow partial transcripts in a browser worker.
+Moonshine defaults to English Tiny. Use `moonshineStreaming({ size: 'small' })`
+for English Small (about 165 MB of model files). Use HTTPS or localhost for microphone capture. Serve your page
 with the following response headers, including in production:
 
 ```http
@@ -257,6 +258,42 @@ npm run dev
 
 Open the URL printed by Vite, load the sample script, and select **Start
 listening**. The first start downloads and warms the default Moonshine model.
+
+### Sherpa streaming
+
+For an installed package, run the following from the app root to stage the
+English Zipformer model and worker in a static directory.
+
+```sh
+sh node_modules/cue-cursor.js/scripts/setup-sherpa.sh "" public/sherpa
+```
+
+```js
+import { sherpaStreaming } from 'cue-cursor.js/models/sherpa-streaming';
+
+const model = sherpaStreaming({ chunkMs: 40, workerUrl: '/sherpa/worker.js' });
+```
+
+Serve the entire directory on the app origin. The worker downloads about
+193 MiB on first use. Cache the content-hashed model parts and serve the worker,
+manifest and runtime together. The model and WASM are excluded from the npm
+package. The setup script verifies the pinned [Sherpa release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23).
+Pass an existing archive as the first argument to install offline.
+
+#### Testing in the library demo
+
+Run `npm run setup:sherpa` once on macOS or Linux to download and verify
+the English Zipformer WASM bundle (167 MiB compressed). The extracted assets
+stay in the ignored `demo/public/sherpa/` directory. Use a browser with WASM SIMD.
+
+Run `npm run dev` and append `?sherpa=40` to the demo URL, or use the model
+selector to compare 20, 40, 80 and 128 ms chunks. Changing the selection reloads
+the demo and keeps your script in session storage. Stop listening before switching.
+
+Audio per decode measures how much audio arrived since the last recognition
+pass. Inference measures worker processing time for the triggering chunk.
+Neither measures word-to-cursor latency. This model typically decodes every
+320 ms after startup.
 
 ## Commands
 

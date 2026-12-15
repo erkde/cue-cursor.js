@@ -45,6 +45,7 @@ export interface CueModel {
 
 export interface CueStreamingModelInput {
   readonly mode: 'streaming';
+  readonly chunkMs?: number;
   readonly sampleRate: number;
 }
 

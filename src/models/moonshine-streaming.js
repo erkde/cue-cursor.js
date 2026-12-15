@@ -1,7 +1,6 @@
 import { ModelArch, SttWorkerHost, sttWorkerSupported } from '@moonshine-ai/moonshine-wasm';
 
 const RUNTIME_VERSION = '0.1.6';
-const TRANSCRIBER_ID = 'moonshine-streaming-tiny';
 
 const DEFAULT_OPTIONS = Object.freeze({
   language: 'en',
@@ -23,6 +22,11 @@ class MoonshineStreamingModel extends EventTarget {
   constructor(options) {
     super();
     this.options = { ...DEFAULT_OPTIONS, ...options };
+    const size = options.size ?? 'tiny';
+    if (size !== 'tiny' && size !== 'small')
+      throw new RangeError('Expected Moonshine size tiny or small');
+    this.transcriberId = `moonshine-streaming-${size}`;
+    this.modelArch = size === 'small' ? ModelArch.SmallStreaming : ModelArch.TinyStreaming;
     this.input = Object.freeze({
       mode: 'streaming',
       sampleRate: this.options.sampleRate,
@@ -78,8 +82,8 @@ class MoonshineStreamingModel extends EventTarget {
 
     try {
       await host.loadTranscriber({
-        transcriberId: TRANSCRIBER_ID,
-        modelArch: ModelArch.TinyStreaming,
+        transcriberId: this.transcriberId,
+        modelArch: this.modelArch,
         ...(this.options.modelOptions ? { options: this.options.modelOptions } : {}),
         source: this.options.modelFiles
           ? { kind: 'urls', files: this.options.modelFiles }
@@ -99,7 +103,7 @@ class MoonshineStreamingModel extends EventTarget {
         downloadMs: totalMs,
         warmupMs: 0,
         model: {
-          id: 'moonshine-ai/moonshine-streaming-tiny',
+          id: `moonshine-ai/${this.transcriberId}`,
           revision: 'catalog',
           dtype: 'native',
         },
@@ -133,7 +137,7 @@ class MoonshineStreamingModel extends EventTarget {
     }
     if (this.streamId) return;
 
-    const streamId = `${TRANSCRIBER_ID}-${this.nextStreamId}`;
+    const streamId = `${this.transcriberId}-${this.nextStreamId}`;
     this.nextStreamId += 1;
     this.onResult = onResult ?? null;
     this.onError = onError ?? null;
@@ -152,7 +156,7 @@ class MoonshineStreamingModel extends EventTarget {
       });
     };
 
-    await this.host.createStream(TRANSCRIBER_ID, streamId, {
+    await this.host.createStream(this.transcriberId, streamId, {
       updateInterval: this.options.updateInterval,
       ...(this.options.priority == null ? {} : { priority: this.options.priority }),
     });

@@ -28,7 +28,10 @@ export class Microphone {
     await context?.close();
   }
 
-  constructor({ sampleRate, bufferSeconds, onAudio }) {
+  constructor({ sampleRate, bufferSeconds, onAudio, chunkMs }) {
+    this.chunkSamples = chunkMs == null ? 2048 : Math.round((sampleRate * chunkMs) / 1000);
+    if (!Number.isSafeInteger(this.chunkSamples) || this.chunkSamples < 1)
+      throw new RangeError('Invalid audio chunk duration');
     this.sampleRate = sampleRate;
     this.buffer = new Float32Array(sampleRate * bufferSeconds);
     this.onAudio = onAudio ?? null;
@@ -58,7 +61,7 @@ export class Microphone {
       await this.context.audioWorklet.addModule(workletUrl);
       this.source = this.context.createMediaStreamSource(this.stream);
       this.node = new AudioWorkletNode(this.context, 'cue-pcm-capture', {
-        processorOptions: { outputRate: this.sampleRate },
+        processorOptions: { outputRate: this.sampleRate, chunkSamples: this.chunkSamples },
       });
       this.node.port.onmessage = (event) => this.push(event.data.samples);
       this.node.port.postMessage({
