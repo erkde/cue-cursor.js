@@ -170,9 +170,7 @@ class MoonshineStreamingModel extends EventTarget {
     try {
       await this.host.start(streamId);
     } catch (error) {
-      this.streamId = null;
-      this.onResult = null;
-      this.onError = null;
+      this.clearStream();
       await this.host.closeStream(streamId).catch(() => {});
       throw error;
     }
@@ -183,13 +181,25 @@ class MoonshineStreamingModel extends EventTarget {
     this.host.addAudio(this.streamId, audio, this.input.sampleRate);
   }
 
+  clearStream() {
+    this.streamId = null;
+    this.onResult = null;
+    this.onError = null;
+  }
+
+  closeHost(reason) {
+    const host = this.host;
+    this.host = null;
+    this.prepared = false;
+    host?.close();
+    if (host) this.emitDiagnostic({ kind: 'worker-terminated', reason });
+  }
+
   async stopStream() {
     const host = this.host;
     const streamId = this.streamId;
     if (!host || !streamId) return;
-    this.streamId = null;
-    this.onResult = null;
-    this.onError = null;
+    this.clearStream();
     try {
       await host.stop(streamId);
     } finally {
@@ -201,23 +211,13 @@ class MoonshineStreamingModel extends EventTarget {
     try {
       await this.stopStream();
     } finally {
-      const host = this.host;
-      this.host = null;
-      this.prepared = false;
-      host?.close();
-      if (host) this.emitDiagnostic({ kind: 'worker-terminated', reason: 'dispose' });
+      this.closeHost('dispose');
     }
   }
 
   terminate() {
-    const host = this.host;
-    this.host = null;
-    this.streamId = null;
-    this.onResult = null;
-    this.onError = null;
-    this.prepared = false;
-    host?.close();
-    if (host) this.emitDiagnostic({ kind: 'worker-terminated', reason: 'pagehide' });
+    this.clearStream();
+    this.closeHost('pagehide');
   }
 }
 
