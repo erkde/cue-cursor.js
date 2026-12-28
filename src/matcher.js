@@ -42,6 +42,61 @@ const GAP = -0.7;
 const MISMATCH = -1;
 const BACK_TOLERANCE = 8;
 const MAX_WORDS = 14;
+const LOOKBACK_WORDS = 25;
+const LOOKAHEAD_WORDS = 90;
+const MIN_WORDS = 2;
+const MIN_SCORE_PER_WORD = 1.6;
+const CONFIDENCE_CAP = 5;
+
+function isConfident(candidate) {
+  return (
+    candidate?.words >= MIN_WORDS &&
+    candidate.column >= 0 &&
+    candidate.score >= Math.min(CONFIDENCE_CAP, MIN_SCORE_PER_WORD * candidate.words)
+  );
+}
+
+function scoreWindow(spoken, window, cursorColumn) {
+  const rowCount = spoken.length;
+  const columnCount = window.length;
+  let previous = new Float32Array(columnCount + 1);
+  let current = new Float32Array(columnCount + 1);
+  let finalCandidate = null;
+  let prefixCandidate = null;
+
+  for (let row = 1; row <= rowCount; row += 1) {
+    current[0] = 0;
+    let rowBest = 0;
+    let rowBestColumn = -1;
+
+    for (let column = 1; column <= columnCount; column += 1) {
+      const score = similarity(spoken[row - 1], window[column - 1]);
+      const diagonal = previous[column - 1] + (score > 0 ? MATCH * score : MISMATCH);
+      current[column] = Math.max(0, diagonal, previous[column] + GAP, current[column - 1] + GAP);
+      // On equal scores prefer the nearest endpoint. Scanning left to right
+      // gives the forward match priority when distances are equal too.
+      if (
+        current[column] > rowBest ||
+        (current[column] === rowBest &&
+          rowBest > 0 &&
+          Math.abs(column - cursorColumn) <= Math.abs(rowBestColumn - cursorColumn))
+      ) {
+        rowBest = current[column];
+        rowBestColumn = column;
+      }
+    }
+
+    if (row === rowCount - 1) {
+      prefixCandidate = { score: rowBest, column: rowBestColumn, words: row };
+    }
+    if (row === rowCount) {
+      finalCandidate = { score: rowBest, column: rowBestColumn, words: row };
+    }
+    [previous, current] = [current, previous];
+  }
+
+  return { finalCandidate, prefixCandidate };
+}
 
 export class Matcher {
   #history = [];
@@ -102,83 +157,32 @@ export class Matcher {
 
   #align(spoken, singleWord = false) {
     const previousPosition = this.cursor;
-    if (spoken.length < 2) {
-      return {
-        previousPosition,
-        candidatePosition: null,
-        position: previousPosition,
-        outcome: 'unmatched',
-      };
-    }
+    const unmatched = {
+      previousPosition,
+      candidatePosition: null,
+      position: previousPosition,
+      outcome: 'unmatched',
+    };
+    if (spoken.length < MIN_WORDS) return unmatched;
 
-    const lo = Math.max(0, this.cursor - 25);
-    const hi = Math.min(this.tokens.length, this.cursor + 90);
+    const lo = Math.max(0, this.cursor - LOOKBACK_WORDS);
+    const hi = Math.min(this.tokens.length, this.cursor + LOOKAHEAD_WORDS);
     const window = this.tokens.slice(lo, hi);
-    if (!window.length) {
-      return {
-        previousPosition,
-        candidatePosition: null,
-        position: previousPosition,
-        outcome: 'unmatched',
-      };
-    }
+    if (!window.length) return unmatched;
 
-    const rowCount = spoken.length;
-    const columnCount = window.length;
-    const cursorColumn = previousPosition - lo + 1;
-    let previous = new Float32Array(columnCount + 1);
-    let current = new Float32Array(columnCount + 1);
-    let finalCandidate = null;
-    let prefixCandidate = null;
-
-    for (let row = 1; row <= rowCount; row += 1) {
-      current[0] = 0;
-      let rowBest = 0;
-      let rowBestColumn = -1;
-
-      for (let column = 1; column <= columnCount; column += 1) {
-        const score = similarity(spoken[row - 1], window[column - 1]);
-        const diagonal = previous[column - 1] + (score > 0 ? MATCH * score : MISMATCH);
-        current[column] = Math.max(0, diagonal, previous[column] + GAP, current[column - 1] + GAP);
-        // On equal scores prefer the nearest endpoint. Scanning left to right
-        // gives the forward match priority when distances are equal too.
-        if (
-          current[column] > rowBest ||
-          (current[column] === rowBest &&
-            rowBest > 0 &&
-            Math.abs(column - cursorColumn) <= Math.abs(rowBestColumn - cursorColumn))
-        ) {
-          rowBest = current[column];
-          rowBestColumn = column;
-        }
-      }
-
-      if (row === rowCount - 1) {
-        prefixCandidate = { score: rowBest, column: rowBestColumn, words: row };
-      }
-      if (row === rowCount) {
-        finalCandidate = { score: rowBest, column: rowBestColumn, words: row };
-      }
-      [previous, current] = [current, previous];
-    }
-
-    const confident = (candidate) =>
-      candidate?.words >= 2 &&
-      candidate.column >= 0 &&
-      candidate.score >= Math.min(5, 1.6 * candidate.words);
-    const candidate = confident(finalCandidate)
+    const { finalCandidate, prefixCandidate } = scoreWindow(
+      spoken,
+      window,
+      previousPosition - lo + 1,
+    );
+    const candidate = isConfident(finalCandidate)
       ? finalCandidate
-      : confident(prefixCandidate)
+      : isConfident(prefixCandidate)
         ? prefixCandidate
         : null;
     const candidatePosition = candidate ? lo + candidate.column - 1 : null;
     if (candidatePosition == null || (singleWord && !this.#canAdvance(spoken, candidatePosition))) {
-      return {
-        previousPosition,
-        candidatePosition: null,
-        position: previousPosition,
-        outcome: 'unmatched',
-      };
+      return unmatched;
     }
 
     if (
