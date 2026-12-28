@@ -61,7 +61,7 @@ async function prepare(options) {
   })();
 
   try {
-    await loading;
+    return await loading;
   } finally {
     loading = null;
   }
