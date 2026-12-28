@@ -1,4 +1,5 @@
 import { ModelArch, SttWorkerHost, sttWorkerSupported } from '@moonshine-ai/moonshine-wasm';
+import { isIOSPlatform } from './runtime-options.js';
 
 const RUNTIME_VERSION = '0.1.6';
 
@@ -109,7 +110,7 @@ class MoonshineStreamingModel extends EventTarget {
           isolated: globalThis.crossOriginIsolated === true,
           cores: globalThis.navigator?.hardwareConcurrency ?? null,
           simd: true,
-          ios: /iP(?:hone|ad|od)/.test(globalThis.navigator?.userAgent ?? ''),
+          ios: isIOSPlatform(globalThis.navigator),
         },
       });
     } catch (error) {
