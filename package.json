@@ -1,6 +1,6 @@
 {
   "name": "cue-cursor.js",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "A browser library for building voice-following teleprompters",
   "keywords": [
     "teleprompter",
