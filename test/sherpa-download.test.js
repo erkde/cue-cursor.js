@@ -105,6 +105,10 @@ test('Sherpa streams model parts, compiles WASM in parallel, and frees MEMFS fil
   let attempt = 0;
   let bytes;
   let instantiated;
+  let finish;
+  const done = new Promise((resolve) => {
+    finish = resolve;
+  });
 
   const self = {
     WebAssembly,
@@ -141,6 +145,7 @@ test('Sherpa streams model parts, compiles WASM in parallel, and frees MEMFS fil
     },
     postMessage(data) {
       messages.push(data);
+      if (data.ready || data.error) finish(data);
     },
     createOnlineRecognizer() {
       return {};
@@ -157,7 +162,7 @@ test('Sherpa streams model parts, compiles WASM in parallel, and frees MEMFS fil
   };
 
   runInNewContext(source, { self, setTimeout: (fn) => fn() });
-  for (let i = 0; i < 6; i += 1) await tick();
+  await done;
 
   assert.equal(fetched[0], './sherpa-onnx-wasm-main-asr.wasm');
   assert.equal(fetched[1], './manifest.json');
