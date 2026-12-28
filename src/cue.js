@@ -1,7 +1,17 @@
+import { Capture, isStreamingModel } from './capture.js';
 import { Matcher } from './matcher.js';
 import { Microphone } from './microphone.js';
 import { tokenizeScript } from './script.js';
-import { enoughAudioForAsr, RMS_THRESHOLD, RMS_WINDOW_SECONDS } from './speech-gate.js';
+
+// Allowed lifecycle transitions for Cue.state.status. "destroyed" is terminal.
+const TRANSITIONS = Object.freeze({
+  idle: new Set(['idle', 'preparing', 'error', 'destroyed']),
+  preparing: new Set(['preparing', 'ready', 'listening', 'error', 'destroyed']),
+  ready: new Set(['ready', 'listening', 'error', 'destroyed']),
+  listening: new Set(['ready', 'error', 'destroyed']),
+  error: new Set(['idle', 'preparing', 'ready', 'listening', 'error', 'destroyed']),
+  destroyed: new Set(),
+});
 
 class DetailEvent extends Event {
   constructor(type, detail) {
@@ -43,30 +53,18 @@ function assertModel(model) {
   }
 }
 
-function isStreamingModel(model) {
-  return model.input.mode === 'streaming';
-}
-
 function isAudioError(error) {
   return error?.phase === 'microphone' || error?.phase === 'audio-prime';
 }
 
 export class Cue extends EventTarget {
   #model;
+  #capture;
   #matcher = null;
   #state = Object.freeze({ status: 'idle' });
-  #prepared = false;
+  #modelState = 'unprepared'; // 'unprepared' | 'preparing' | 'ready'
   #preparing = null;
-  #active = false;
-  #startGeneration = 0;
-  #destroyed = false;
-  #microphone = null;
-  #streamActive = false;
-  #streamGeneration = 0;
-  #captureActive = false;
-  #speechActive = false;
-  #captureSync = Promise.resolve();
-  #timer = null;
+  #session = null; // Non-null token while listening is requested.
   #positionVersion = 0;
   #lastTranscriptKey = '';
   #visibilityHandler;
@@ -79,7 +77,33 @@ export class Cue extends EventTarget {
     this.words = Object.freeze([]);
     this.position = -1;
     this.setScript(script);
-    this.#visibilityHandler = () => this.#onVisibilityChange();
+
+    this.#capture = new Capture({
+      model,
+      shouldCapture: () => this.#wantsCapture(),
+      getVersion: () => this.#positionVersion,
+      onStreamStart: () => {
+        this.#lastTranscriptKey = '';
+        this.#matcher.resetContext();
+      },
+      onTranscript: (result, metrics) => {
+        const outcome = this.#acceptTranscript(result);
+        this.#emitDiagnostic({ kind: 'inference', ...metrics, ...outcome });
+      },
+      onDiscarded: (metrics) => {
+        this.#emitDiagnostic({ kind: 'inference', ...metrics, outcome: 'discarded', moved: false });
+      },
+      onCaptureChange: (active) => this.#emit('capturechange', Object.freeze({ active })),
+      onSpeechActivity: (active) =>
+        this.#emit('speechactivitychange', Object.freeze({ active, position: this.position })),
+      onDiagnostic: (detail) => this.#emitDiagnostic(detail),
+      onError: (error) => void this.#fail(error),
+    });
+
+    this.#visibilityHandler = () => {
+      if (!this.#session) return;
+      this.#capture.sync().catch((error) => this.#fail(error));
+    };
     this.#modelDiagnosticHandler = (event) => this.#emitDiagnostic(event.detail);
     globalThis.document?.addEventListener('visibilitychange', this.#visibilityHandler);
     this.#model.addEventListener?.('diagnostic', this.#modelDiagnosticHandler);
@@ -91,8 +115,9 @@ export class Cue extends EventTarget {
 
   setScript(script) {
     this.#assertUsable();
-    if (this.#active)
+    if (this.#session) {
       throw new DOMException('Stop Cue before replacing its script', 'InvalidStateError');
+    }
     this.words = tokenizeScript(script);
     this.#matcher = new Matcher(this.words.map((word) => word.normalized));
     this.position = this.words.length ? 0 : -1;
@@ -103,14 +128,15 @@ export class Cue extends EventTarget {
 
   prepare() {
     this.#assertUsable();
-    if (this.#prepared) return Promise.resolve();
+    if (this.#modelState === 'ready') return Promise.resolve();
     if (this.#preparing) return this.#preparing;
 
-    this.#setState({ status: 'preparing', phase: 'download' });
+    this.#modelState = 'preparing';
+    this.#transition({ status: 'preparing', phase: 'download' });
     this.#preparing = this.#model
       .prepare({
         onProgress: (progress) => {
-          this.#setState({
+          this.#transition({
             status: 'preparing',
             phase: progress.phase ?? 'download',
             ...(progress.file ? { file: progress.file } : {}),
@@ -120,12 +146,15 @@ export class Cue extends EventTarget {
         },
       })
       .then(() => {
-        if (this.#destroyed) return;
-        this.#prepared = true;
-        if (!this.#active) this.#setState({ status: 'ready' });
+        if (this.#isDestroyed()) return;
+        this.#modelState = 'ready';
+        if (!this.#session) this.#transition({ status: 'ready' });
       })
       .catch((error) => {
-        this.#setState({ status: 'error', error });
+        if (!this.#isDestroyed()) {
+          this.#modelState = 'unprepared';
+          this.#transition({ status: 'error', error });
+        }
         throw error;
       })
       .finally(() => {
@@ -136,7 +165,7 @@ export class Cue extends EventTarget {
 
   start() {
     this.#assertUsable();
-    if (this.#active) return Promise.resolve();
+    if (this.#session) return Promise.resolve();
     if (!this.words.length) {
       return Promise.reject(
         new DOMException('Load a script before starting Cue', 'InvalidStateError'),
@@ -146,46 +175,42 @@ export class Cue extends EventTarget {
     // Creating/resuming the AudioContext must happen before the first await and
     // directly in the initiating click/tap stack on Mobile Safari.
     const prime = Microphone.prime();
-    this.#active = true;
-    const generation = ++this.#startGeneration;
-    return this.#finishStart(prime, generation);
+    const session = {};
+    this.#session = session;
+    return this.#finishStart(prime, session);
   }
 
-  async #finishStart(prime, generation) {
+  async #finishStart(prime, session) {
     try {
       await prime;
-      if (generation !== this.#startGeneration) return;
+      if (this.#session !== session) return;
       await this.prepare();
-      if (generation !== this.#startGeneration) return;
-      await this.#syncCapture();
-      if (generation !== this.#startGeneration) return;
-      this.#setState({ status: 'listening' });
-      if (this.#microphone && !isStreamingModel(this.#model)) this.#scheduleInference(0);
+      if (this.#session !== session) return;
+      await this.#capture.sync();
+      if (this.#session !== session) return;
+      this.#transition({ status: 'listening' });
     } catch (error) {
-      if (generation !== this.#startGeneration) throw error;
-      this.#active = false;
-      if (!isAudioError(error)) this.#prepared = false;
-      await this.#syncCapture().catch(() => {});
-      this.#setState({ status: 'error', error });
+      if (this.#session !== session) throw error;
+      this.#session = null;
+      if (!isAudioError(error)) this.#modelState = 'unprepared';
+      await this.#capture.sync().catch(() => {});
+      this.#transition({ status: 'error', error });
       throw error;
     } finally {
-      if (!this.#active) await Microphone.releasePrime().catch(() => {});
+      if (!this.#session) await Microphone.releasePrime().catch(() => {});
     }
   }
 
   async stop() {
     this.#assertUsable();
-    const generation = ++this.#startGeneration;
-    this.#active = false;
+    this.#session = null;
     this.#positionVersion += 1;
-    clearTimeout(this.#timer);
-    this.#timer = null;
-    await this.#syncCapture();
-    if (generation !== this.#startGeneration) return;
+    this.#capture.clearTimer();
+    await this.#capture.sync();
+    if (this.#session || this.#isDestroyed()) return;
     await Microphone.releasePrime();
-    if (generation !== this.#startGeneration) return;
-    if (this.#prepared) this.#setState({ status: 'ready' });
-    else if (!this.#preparing) this.#setState({ status: 'idle' });
+    if (this.#session || this.#isDestroyed()) return;
+    this.#settleIdleState();
   }
 
   seek(position) {
@@ -209,35 +234,23 @@ export class Cue extends EventTarget {
   }
 
   async destroy() {
-    if (this.#destroyed) return;
+    if (this.#isDestroyed()) return;
     await this.stop();
-    if (this.#destroyed) return;
+    if (this.#isDestroyed()) return;
     globalThis.document?.removeEventListener('visibilitychange', this.#visibilityHandler);
     try {
       await this.#model.dispose();
     } finally {
       this.#model.removeEventListener?.('diagnostic', this.#modelDiagnosticHandler);
-      if (!this.#destroyed) {
-        this.#destroyed = true;
-        this.#setState({ status: 'destroyed' });
-      }
+      this.#transition({ status: 'destroyed' });
     }
   }
 
   terminate() {
-    if (this.#destroyed) return;
-    this.#active = false;
-    this.#startGeneration += 1;
+    if (this.#isDestroyed()) return;
+    this.#session = null;
     this.#positionVersion += 1;
-    clearTimeout(this.#timer);
-    this.#timer = null;
-    const microphone = this.#microphone;
-    this.#microphone = null;
-    this.#streamActive = false;
-    this.#streamGeneration += 1;
-    void microphone?.stop().catch(() => {});
-    this.#setSpeechActive(false);
-    this.#setCaptureActive(false);
+    this.#capture.terminate();
     void Microphone.releasePrime().catch(() => {});
     globalThis.document?.removeEventListener('visibilitychange', this.#visibilityHandler);
     try {
@@ -247,19 +260,36 @@ export class Cue extends EventTarget {
       // Emergency page-lifecycle cleanup must not interrupt the caller.
     } finally {
       this.#model.removeEventListener?.('diagnostic', this.#modelDiagnosticHandler);
-      this.#destroyed = true;
-      this.#setState({ status: 'destroyed' });
+      this.#transition({ status: 'destroyed' });
     }
   }
 
-  #assertUsable() {
-    if (this.#destroyed) throw new DOMException('Cue has been destroyed', 'InvalidStateError');
+  #isDestroyed() {
+    return this.#state.status === 'destroyed';
   }
 
-  #setState(state) {
-    if (this.#destroyed && state.status !== 'destroyed') return;
-    this.#state = Object.freeze(state);
+  #assertUsable() {
+    if (this.#isDestroyed()) throw new DOMException('Cue has been destroyed', 'InvalidStateError');
+  }
+
+  #transition(next) {
+    if (!TRANSITIONS[this.#state.status].has(next.status)) return;
+    this.#state = Object.freeze(next);
     this.#emit('statechange', this.#state);
+  }
+
+  #settleIdleState() {
+    if (this.#modelState === 'ready') this.#transition({ status: 'ready' });
+    else if (this.#modelState === 'unprepared') this.#transition({ status: 'idle' });
+  }
+
+  #wantsCapture() {
+    return (
+      Boolean(this.#session) &&
+      !this.#isDestroyed() &&
+      this.#modelState === 'ready' &&
+      (!globalThis.document || globalThis.document.visibilityState === 'visible')
+    );
   }
 
   #emit(type, detail) {
@@ -269,199 +299,6 @@ export class Cue extends EventTarget {
   #emitDiagnostic(detail) {
     if (!detail || typeof detail.kind !== 'string') return;
     this.#emit('diagnostic', Object.freeze({ ...detail, version: 1 }));
-  }
-
-  #setCaptureActive(active) {
-    if (this.#captureActive === active) return;
-    this.#captureActive = active;
-    this.#emit('capturechange', Object.freeze({ active }));
-  }
-
-  #setSpeechActive(active) {
-    if (this.#speechActive === active) return;
-    this.#speechActive = active;
-    this.#emit('speechactivitychange', Object.freeze({ active, position: this.position }));
-  }
-
-  #isVisible() {
-    return !globalThis.document || globalThis.document.visibilityState === 'visible';
-  }
-
-  #wantsCapture() {
-    return this.#active && !this.#destroyed && this.#prepared && this.#isVisible();
-  }
-
-  #onVisibilityChange() {
-    if (!this.#active) return;
-    this.#syncCapture()
-      .then(() => {
-        if (this.#active && this.#microphone && !isStreamingModel(this.#model)) {
-          this.#scheduleInference(0);
-        }
-      })
-      .catch((error) => this.#fail(error));
-  }
-
-  #syncCapture() {
-    this.#captureSync = this.#captureSync
-      .catch(() => {})
-      .then(async () => {
-        if (this.#wantsCapture() && !this.#microphone) {
-          if (isStreamingModel(this.#model)) {
-            await this.#startModelStream();
-            if (!this.#wantsCapture()) {
-              await this.#stopModelStream().catch(() => {});
-              return;
-            }
-          }
-          const microphone = new Microphone({
-            sampleRate: this.#model.input.sampleRate,
-            chunkMs: this.#model.input.chunkMs,
-            bufferSeconds: isStreamingModel(this.#model)
-              ? RMS_WINDOW_SECONDS
-              : this.#model.input.windowSeconds,
-            onAudio: isStreamingModel(this.#model)
-              ? (samples) => this.#onStreamingAudio(microphone, samples)
-              : null,
-          });
-          this.#microphone = microphone;
-          try {
-            await microphone.start();
-          } catch (error) {
-            if (this.#microphone === microphone) this.#microphone = null;
-            await this.#stopModelStream().catch(() => {});
-            throw error;
-          }
-          if (!this.#wantsCapture()) {
-            if (this.#microphone === microphone) this.#microphone = null;
-            await microphone.stop().catch(() => {});
-            await this.#stopModelStream().catch(() => {});
-            return;
-          }
-          this.#setCaptureActive(true);
-          this.#emitDiagnostic({ kind: 'capture-started' });
-        } else if (!this.#wantsCapture()) {
-          const microphone = this.#microphone;
-          this.#microphone = null;
-          clearTimeout(this.#timer);
-          this.#timer = null;
-          const stopping = microphone?.stop();
-          this.#setSpeechActive(false);
-          if (microphone) {
-            this.#setCaptureActive(false);
-            await stopping;
-          }
-          await this.#stopModelStream();
-          if (microphone) this.#emitDiagnostic({ kind: 'capture-stopped' });
-        }
-      });
-    return this.#captureSync;
-  }
-
-  async #startModelStream() {
-    if (!isStreamingModel(this.#model) || this.#streamActive) return;
-    this.#lastTranscriptKey = '';
-    this.#matcher.resetContext();
-    const generation = ++this.#streamGeneration;
-    await this.#model.startStream({
-      onResult: (result) => {
-        if (
-          generation !== this.#streamGeneration ||
-          !this.#active ||
-          !this.#microphone ||
-          !this.#isVisible()
-        ) {
-          return;
-        }
-        this.#acceptStreamingResult(result);
-      },
-      onError: (error) => {
-        if (generation === this.#streamGeneration) void this.#fail(error);
-      },
-    });
-    if (generation === this.#streamGeneration) this.#streamActive = true;
-  }
-
-  async #stopModelStream() {
-    if (!isStreamingModel(this.#model) || !this.#streamActive) return;
-    this.#streamActive = false;
-    this.#streamGeneration += 1;
-    await this.#model.stopStream();
-  }
-
-  #isSpeechActive(microphone) {
-    const level = microphone.rms(RMS_WINDOW_SECONDS);
-    return level != null && level >= RMS_THRESHOLD;
-  }
-
-  #onStreamingAudio(microphone, samples) {
-    if (this.#microphone !== microphone || !this.#streamActive) return;
-    try {
-      this.#model.addAudio(samples);
-      this.#setSpeechActive(this.#isSpeechActive(microphone));
-    } catch (error) {
-      void this.#fail(error);
-    }
-  }
-
-  #acceptStreamingResult(result) {
-    const inferenceMs = Number.isFinite(result.inferenceMs) ? result.inferenceMs : 0;
-    const audioMs = Number.isFinite(result.audioMs) ? result.audioMs : 0;
-    const outcome = this.#acceptTranscript({ ...result, inferenceMs });
-    this.#emitDiagnostic({ kind: 'inference', inferenceMs, audioMs, ...outcome });
-  }
-
-  #scheduleInference(delay = this.#model.input.intervalMs) {
-    clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.#runInference(), delay);
-  }
-
-  async #runInference() {
-    if (!this.#active || !this.#microphone) return;
-    const { sampleRate, windowSeconds, minimumSeconds } = this.#model.input;
-    const available = Math.min(this.#microphone.total, this.#microphone.buffer.length);
-    if (!enoughAudioForAsr(available, { sampleRate, minimumSeconds })) {
-      this.#scheduleInference();
-      return;
-    }
-    const speechActive = this.#isSpeechActive(this.#microphone);
-    this.#setSpeechActive(speechActive);
-    if (!speechActive) {
-      this.#scheduleInference();
-      return;
-    }
-    const audio = this.#microphone.latest(windowSeconds);
-
-    const positionVersion = this.#positionVersion;
-    const audioMs = Math.round((audio.length / sampleRate) * 1000);
-    try {
-      const startedAt = performance.now();
-      const result = await this.#model.transcribe(audio);
-      const inferenceMs = Number.isFinite(result.inferenceMs)
-        ? result.inferenceMs
-        : Math.round(performance.now() - startedAt);
-      if (!this.#active || positionVersion !== this.#positionVersion) {
-        this.#emitDiagnostic({
-          kind: 'inference',
-          inferenceMs,
-          audioMs,
-          outcome: 'discarded',
-          moved: false,
-        });
-        return;
-      }
-      const outcome = this.#acceptTranscript({ ...result, inferenceMs });
-      this.#emitDiagnostic({
-        kind: 'inference',
-        inferenceMs,
-        audioMs,
-        ...outcome,
-      });
-    } catch (error) {
-      await this.#fail(error);
-      return;
-    }
-    if (this.#active && this.#microphone) this.#scheduleInference();
   }
 
   #acceptTranscript(result) {
@@ -502,13 +339,11 @@ export class Cue extends EventTarget {
   }
 
   async #fail(error) {
-    if (this.#destroyed) return;
-    this.#active = false;
-    this.#startGeneration += 1;
-    if (!isAudioError(error)) this.#prepared = false;
-    clearTimeout(this.#timer);
-    this.#timer = null;
-    await this.#syncCapture().catch(() => {});
-    this.#setState({ status: 'error', error });
+    if (this.#isDestroyed()) return;
+    this.#session = null;
+    if (!isAudioError(error)) this.#modelState = 'unprepared';
+    this.#capture.clearTimer();
+    await this.#capture.sync().catch(() => {});
+    this.#transition({ status: 'error', error });
   }
 }
