@@ -29,7 +29,9 @@ cue.addEventListener('positionchange', ({ detail }) => {
 ```
 
 `positionchange` reports the script position whenever speech or an explicit
-`seek()` moves the cursor.
+`seek()` moves the cursor. Cue includes model adapters for
+[Sherpa streaming](#sherpa-streaming), [Moonshine streaming](#moonshine-streaming),
+and [Moonshine](#moonshine-model).
 
 ## Start and stop listening
 
@@ -178,7 +180,38 @@ Termination permanently destroys that Cue instance. If the page is restored
 from the back/forward cache, create a new instance during `pageshow` before
 listening again.
 
-## Moonshine Streaming
+## Sherpa streaming
+
+Use the Sherpa streaming adapter for low-latency browser recognition with the
+English Zipformer model. For an installed package, run the setup script from
+your app root to stage the model and worker in a static directory:
+
+```sh
+sh node_modules/cue-cursor.js/scripts/setup-sherpa.sh "" public/sherpa
+```
+
+```js
+import { createCue } from 'cue-cursor.js';
+import { sherpaStreaming } from 'cue-cursor.js/models/sherpa-streaming';
+
+const cue = createCue({
+  script: 'Start here and follow the words as you read.',
+  model: sherpaStreaming({ chunkMs: 40, workerUrl: '/sherpa/worker.js' }),
+});
+cue.addEventListener('positionchange', ({ detail }) => highlightWord(detail.position));
+startButton.onclick = () => cue.start();
+stopButton.onclick = () => cue.stop();
+```
+
+Serve the entire directory on the app origin in a browser with WASM SIMD. The
+worker downloads about 193 MiB on first use and resumes interrupted parts if the
+page is hidden. Cache the content-hashed model parts and serve the worker,
+manifest, and runtime together. The model and WASM are excluded from the npm
+package. The setup script verifies the pinned
+[Sherpa release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23).
+Pass an existing archive as the first argument to install offline.
+
+## Moonshine streaming
 
 Use the streaming adapter to follow partial transcripts in a browser worker.
 Moonshine defaults to English Tiny. Use `moonshineStreaming({ size: 'small' })`
@@ -259,28 +292,7 @@ npm run dev
 Open the URL printed by Vite, load the sample script, and select **Start
 listening**. The first start downloads and warms the default Moonshine model.
 
-### Sherpa streaming
-
-For an installed package, run the following from the app root to stage the
-English Zipformer model and worker in a static directory.
-
-```sh
-sh node_modules/cue-cursor.js/scripts/setup-sherpa.sh "" public/sherpa
-```
-
-```js
-import { sherpaStreaming } from 'cue-cursor.js/models/sherpa-streaming';
-
-const model = sherpaStreaming({ chunkMs: 40, workerUrl: '/sherpa/worker.js' });
-```
-
-Serve the entire directory on the app origin. The worker downloads about
-193 MiB on first use. Cache the content-hashed model parts and serve the worker,
-manifest and runtime together. The model and WASM are excluded from the npm
-package. The setup script verifies the pinned [Sherpa release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23).
-Pass an existing archive as the first argument to install offline.
-
-#### Testing in the library demo
+### Testing Sherpa in the library demo
 
 Run `npm run setup:sherpa` once on macOS or Linux to download and verify
 the English Zipformer WASM bundle (167 MiB compressed). The extracted assets
