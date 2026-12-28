@@ -95,3 +95,81 @@ test('Sherpa hidden-page fetch aborts do not consume the retry budget', async ()
   assert.deepEqual(errors, []);
   assert.deepEqual(bytes, [7]);
 });
+
+test('Sherpa streams model parts, compiles WASM in parallel, and frees MEMFS files', async () => {
+  const minimalWasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  const parts = [{ file: 'part-0', size: 4, integrity: 'hash0' }];
+  const fetched = [];
+  const messages = [];
+  const unlinked = [];
+  let attempt = 0;
+  let bytes;
+  let instantiated;
+
+  const self = {
+    WebAssembly,
+    fetch(file) {
+      fetched.push(file);
+      if (file === './sherpa-onnx-wasm-main-asr.wasm') {
+        return Promise.resolve({
+          ok: true,
+          arrayBuffer: () => Promise.resolve(minimalWasm.buffer.slice(0)),
+        });
+      }
+      if (file === './manifest.json') {
+        return Promise.resolve({ ok: true, json: () => ({ parts, totalBytes: 4 }) });
+      }
+      attempt += 1;
+      const failMidStream = attempt === 1;
+      const chunks = [Uint8Array.of(10, 20), Uint8Array.of(30, 40)];
+      let index = 0;
+      return Promise.resolve({
+        ok: true,
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (failMidStream && index === 1) throw new Error('stream dropped');
+                if (index >= chunks.length) return { done: true };
+                return { done: false, value: chunks[index++] };
+              },
+              async cancel() {},
+            };
+          },
+        },
+      });
+    },
+    postMessage(data) {
+      messages.push(data);
+    },
+    createOnlineRecognizer() {
+      return {};
+    },
+    importScripts() {
+      bytes = Array.from(new Uint8Array(self.Module.getPreloadedPackage()));
+      self.Module.FS_unlink = (file) => unlinked.push(file);
+      assert.equal(typeof self.Module.instantiateWasm, 'function');
+      self.Module.instantiateWasm({}, (instance) => {
+        instantiated = instance;
+        self.Module.onRuntimeInitialized();
+      });
+    },
+  };
+
+  runInNewContext(source, { self, setTimeout: (fn) => fn() });
+  for (let i = 0; i < 6; i += 1) await tick();
+
+  assert.equal(fetched[0], './sherpa-onnx-wasm-main-asr.wasm');
+  assert.equal(fetched[1], './manifest.json');
+  assert.equal(attempt, 2);
+  assert.deepEqual(bytes, [10, 20, 30, 40]);
+  assert.ok(instantiated instanceof WebAssembly.Instance);
+  assert.equal('instantiateWasm' in self.Module, false);
+  assert.ok(unlinked.includes('/encoder.onnx'));
+  assert.ok(unlinked.includes('/tokens.txt'));
+  assert.equal(messages.at(-1)?.ready, true);
+  assert.equal(
+    messages.some((m) => m.error),
+    false,
+  );
+});

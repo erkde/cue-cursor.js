@@ -17,6 +17,7 @@ export default [
         Event: readonly,
         EventTarget: readonly,
         URL: readonly,
+        WebAssembly: readonly,
         Worker: readonly,
         clearTimeout: readonly,
         console: readonly,

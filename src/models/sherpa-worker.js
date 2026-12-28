@@ -5,6 +5,17 @@ let previous;
 let lineId = 0;
 let audioMs = 0;
 
+// Every MEMFS entry from the preloaded package holds a subarray view into the
+// same 191 MiB ArrayBuffer; unlinking all of them lets GC reclaim it after init.
+const PACKAGE_FILES = [
+  '/encoder.onnx',
+  '/decoder.onnx',
+  '/joiner.onnx',
+  '/tokens.txt',
+  '/README.md',
+  '/.gitignore',
+];
+
 function fail(error) {
   self.postMessage({ error: String(error?.message ?? error) });
 }
@@ -15,6 +26,13 @@ self.Module = {
   onRuntimeInitialized() {
     try {
       recognizer = self.createOnlineRecognizer(self.Module);
+      for (const file of PACKAGE_FILES) {
+        try {
+          self.Module.FS_unlink?.(file);
+        } catch {
+          // Ignore missing files if a different Sherpa bundle layout is used.
+        }
+      }
       self.postMessage({ ready: true });
     } catch (error) {
       fail(error);
@@ -90,7 +108,7 @@ async function download(file, read, integrity) {
     if (resume) await resume.wait;
     let status;
     try {
-      const response = await self.fetch(file, { integrity });
+      const response = await self.fetch(file, integrity ? { integrity } : undefined);
       status = response.status;
       if (!response.ok) throw new Error('HTTP ' + status);
       return await read(response);
@@ -109,12 +127,71 @@ async function download(file, read, integrity) {
   }
 }
 
+function compileWasm() {
+  const wasm = self.WebAssembly;
+  if (!wasm) return null;
+  return download('./sherpa-onnx-wasm-main-asr.wasm', async (response) => {
+    if (
+      typeof wasm.compileStreaming === 'function' &&
+      response.headers?.get('content-type')?.includes('application/wasm')
+    ) {
+      return await wasm.compileStreaming(response);
+    }
+    return await wasm.compile(await response.arrayBuffer());
+  });
+}
+
+async function readPart(response, file, bytes, start, size, onChunk) {
+  if (!response.body?.getReader) {
+    const part = new Uint8Array(await response.arrayBuffer());
+    if (part.length !== size) throw new Error('Incomplete Sherpa model part: ' + file);
+    bytes.set(part, start);
+    onChunk(size, true);
+    return;
+  }
+  const reader = response.body.getReader();
+  let written = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (written + value.byteLength > size) {
+        throw new Error('Incomplete Sherpa model part: ' + file);
+      }
+      bytes.set(value, start + written);
+      written += value.byteLength;
+      onChunk(value.byteLength);
+    }
+    if (written !== size) throw new Error('Incomplete Sherpa model part: ' + file);
+  } catch (error) {
+    onChunk(-written);
+    await reader.cancel().catch(() => {});
+    throw error;
+  }
+}
+
 async function load() {
+  const wasmPromise = compileWasm();
+  wasmPromise?.catch(() => {});
   const { parts, totalBytes } = await download('./manifest.json', (response) => response.json());
   const bytes = new Uint8Array(totalBytes);
   let loadedBytes = 0;
+  let lastReportedBytes = -1;
+  let lastProgressAt = 0;
   let next = 0;
   let offset = 0;
+
+  function reportProgress(force = false) {
+    if (loadedBytes === lastReportedBytes) return;
+    const now = Date.now();
+    if (!force && now - lastProgressAt < 100) return;
+    lastProgressAt = now;
+    lastReportedBytes = loadedBytes;
+    self.postMessage({
+      progress: { phase: 'download', file: 'English Zipformer', loadedBytes, totalBytes },
+    });
+  }
+
   // Reserve each destination before awaiting I/O. Responses can arrive in any order.
   async function fetchParts() {
     while (next < parts.length) {
@@ -123,23 +200,28 @@ async function load() {
       offset += size;
       await download(
         file,
-        async (response) => {
-          const part = new Uint8Array(await response.arrayBuffer());
-          if (part.length !== size) throw new Error('Incomplete Sherpa model part: ' + file);
-          bytes.set(part, start);
-        },
+        (response) =>
+          readPart(response, file, bytes, start, size, (delta, force = false) => {
+            loadedBytes += delta;
+            if (delta > 0) reportProgress(force);
+          }),
         integrity,
       );
-      loadedBytes += size;
-      self.postMessage({
-        progress: { phase: 'download', file: 'English Zipformer', loadedBytes, totalBytes },
-      });
+      reportProgress(true);
     }
   }
-  await Promise.all([fetchParts(), fetchParts(), fetchParts()]);
+  const [wasmModule] = await Promise.all([wasmPromise, fetchParts(), fetchParts(), fetchParts()]);
   if (loadedBytes !== totalBytes) throw new Error('Incomplete Sherpa model');
   if (resume) await resume.wait;
   self.Module.getPreloadedPackage = () => bytes.buffer;
+  if (wasmModule) {
+    const wasm = self.WebAssembly;
+    self.Module.instantiateWasm = (info, receiveInstance) => {
+      delete self.Module.instantiateWasm;
+      wasm.instantiate(wasmModule, info).then(receiveInstance, fail);
+      return {};
+    };
+  }
   self.postMessage({ progress: { phase: 'warmup' } });
   try {
     self.importScripts('./sherpa-onnx-asr.js', './sherpa-onnx-wasm-main-asr.js');
