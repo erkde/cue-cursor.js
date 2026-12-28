@@ -1,4 +1,8 @@
-export const normalizeWord = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+export const normalizeWord = (word) =>
+  word
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[^\p{L}\p{N}']/gu, '');
 
 function editDistanceAtMost1(a, b) {
   if (Math.abs(a.length - b.length) > 1) return false;

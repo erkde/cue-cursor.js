@@ -11,8 +11,16 @@ const fresh = () => new Matcher([...SCRIPT]);
 test('normalizeWord handles punctuation, apostrophes, and Unicode', () => {
   assert.equal(normalizeWord('Hello,'), 'hello');
   assert.equal(normalizeWord("DON'T"), "don't");
+  assert.equal(normalizeWord('I’m'), "i'm");
+  assert.equal(normalizeWord('it’s'), "it's");
+  assert.equal(normalizeWord('‘tis'), "'tis");
   assert.equal(normalizeWord('café'), 'café');
   assert.equal(normalizeWord('...'), '');
+});
+
+test('feed matches short contractions written with typographic apostrophes', () => {
+  const matcher = new Matcher(['I’m', 'sure', 'it’s', 'fine'].map(normalizeWord));
+  assert.equal(matcher.feed("I'm sure it's fine"), 3);
 });
 
 test('feed advances to the end of a confident match', () => {
