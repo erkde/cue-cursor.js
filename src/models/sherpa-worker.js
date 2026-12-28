@@ -85,7 +85,8 @@ function setHidden(hidden) {
 }
 
 async function download(file, read, integrity) {
-  for (let attempt = 0; ; attempt++) {
+  let attempt = 0;
+  while (true) {
     if (resume) await resume.wait;
     let status;
     try {
@@ -95,6 +96,7 @@ async function download(file, read, integrity) {
       return await read(response);
     } catch (error) {
       if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw error;
+      if (resume) continue;
       if (attempt >= 2)
         throw new Error(
           'Could not download ' + file + '. Check your connection and press Start to retry.',
@@ -102,6 +104,7 @@ async function download(file, read, integrity) {
       await new Promise((done) => {
         setTimeout(done, 1000 * 2 ** attempt);
       });
+      attempt++;
     }
   }
 }
