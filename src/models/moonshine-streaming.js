@@ -11,13 +11,6 @@ const DEFAULT_OPTIONS = Object.freeze({
   requireCrossOriginIsolation: true,
 });
 
-class DetailEvent extends Event {
-  constructor(type, detail) {
-    super(type);
-    this.detail = detail;
-  }
-}
-
 class MoonshineStreamingModel extends EventTarget {
   constructor(options) {
     super();
@@ -41,7 +34,7 @@ class MoonshineStreamingModel extends EventTarget {
   }
 
   emitDiagnostic(detail) {
-    this.dispatchEvent(new DetailEvent('diagnostic', Object.freeze(detail)));
+    this.dispatchEvent(new CustomEvent('diagnostic', { detail: Object.freeze(detail) }));
   }
 
   assertEnvironment() {

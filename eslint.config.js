@@ -13,6 +13,7 @@ export default [
         AudioContext: readonly,
         AudioWorkletNode: readonly,
         AudioWorkletProcessor: readonly,
+        CustomEvent: readonly,
         DOMException: readonly,
         Event: readonly,
         EventTarget: readonly,

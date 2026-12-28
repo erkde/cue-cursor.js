@@ -13,13 +13,6 @@ const TRANSITIONS = Object.freeze({
   destroyed: new Set(),
 });
 
-class DetailEvent extends Event {
-  constructor(type, detail) {
-    super(type);
-    this.detail = detail;
-  }
-}
-
 function assertModel(model) {
   const input = model?.input;
   const commonValid =
@@ -93,9 +86,9 @@ export class Cue extends EventTarget {
       onDiscarded: (metrics) => {
         this.#emitDiagnostic({ kind: 'inference', ...metrics, outcome: 'discarded', moved: false });
       },
-      onCaptureChange: (active) => this.#emit('capturechange', Object.freeze({ active })),
+      onCaptureChange: (active) => this.#emit('capturechange', { active }),
       onSpeechActivity: (active) =>
-        this.#emit('speechactivitychange', Object.freeze({ active, position: this.position })),
+        this.#emit('speechactivitychange', { active, position: this.position }),
       onDiagnostic: (detail) => this.#emitDiagnostic(detail),
       onError: (error) => void this.#fail(error),
     });
@@ -293,12 +286,12 @@ export class Cue extends EventTarget {
   }
 
   #emit(type, detail) {
-    this.dispatchEvent(new DetailEvent(type, detail));
+    this.dispatchEvent(new CustomEvent(type, { detail: Object.freeze(detail) }));
   }
 
   #emitDiagnostic(detail) {
     if (!detail || typeof detail.kind !== 'string') return;
-    this.#emit('diagnostic', Object.freeze({ ...detail, version: 1 }));
+    this.#emit('diagnostic', { ...detail, version: 1 });
   }
 
   #acceptTranscript(result) {

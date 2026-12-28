@@ -9,13 +9,6 @@ const DEFAULT_OPTIONS = Object.freeze({
   threads: 1,
 });
 
-class DetailEvent extends Event {
-  constructor(type, detail) {
-    super(type);
-    this.detail = detail;
-  }
-}
-
 class MoonshineModel extends EventTarget {
   constructor(options) {
     super();
@@ -100,7 +93,7 @@ class MoonshineModel extends EventTarget {
   }
 
   emitDiagnostic(detail) {
-    this.dispatchEvent(new DetailEvent('diagnostic', Object.freeze(detail)));
+    this.dispatchEvent(new CustomEvent('diagnostic', { detail: Object.freeze(detail) }));
   }
 
   rejectAll(error) {
