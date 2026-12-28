@@ -1,5 +1,5 @@
-const RMS_WINDOW_SECONDS = 0.25;
-const RMS_THRESHOLD = 0.01;
+export const RMS_WINDOW_SECONDS = 0.25;
+export const RMS_THRESHOLD = 0.01;
 
 export function rms(samples) {
   let sum = 0;
@@ -13,7 +13,11 @@ export function rmsGateOpen(
 ) {
   const requiredSamples = Math.floor(windowSeconds * sampleRate);
   if (samples.length < requiredSamples) return false;
-  return rms(samples.subarray(samples.length - requiredSamples)) >= threshold;
+  const recent =
+    samples.length === requiredSamples
+      ? samples
+      : samples.subarray(samples.length - requiredSamples);
+  return rms(recent) >= threshold;
 }
 
 export function enoughAudioForAsr(sampleCount, { sampleRate, minimumSeconds }) {

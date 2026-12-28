@@ -88,6 +88,19 @@ export class Microphone {
     this.onAudio?.(samples);
   }
 
+  rms(seconds) {
+    const required = Math.floor(seconds * this.sampleRate);
+    if (!required || this.total < required || this.buffer.length < required) return null;
+    let sum = 0;
+    let index = (this.writeIndex - required + this.buffer.length) % this.buffer.length;
+    for (let i = 0; i < required; i += 1) {
+      const sample = this.buffer[index];
+      sum += sample * sample;
+      index = (index + 1) % this.buffer.length;
+    }
+    return Math.sqrt(sum / required);
+  }
+
   latest(seconds) {
     const length = Math.min(Math.floor(seconds * this.sampleRate), this.total, this.buffer.length);
     const samples = new Float32Array(length);

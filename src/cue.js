@@ -1,7 +1,7 @@
 import { Matcher } from './matcher.js';
 import { Microphone } from './microphone.js';
 import { tokenizeScript } from './script.js';
-import { enoughAudioForAsr, rmsGateOpen } from './speech-gate.js';
+import { enoughAudioForAsr, RMS_THRESHOLD, RMS_WINDOW_SECONDS } from './speech-gate.js';
 
 class DetailEvent extends Event {
   constructor(type, detail) {
@@ -317,7 +317,9 @@ export class Cue extends EventTarget {
           const microphone = new Microphone({
             sampleRate: this.#model.input.sampleRate,
             chunkMs: this.#model.input.chunkMs,
-            bufferSeconds: isStreamingModel(this.#model) ? 0.25 : this.#model.input.windowSeconds,
+            bufferSeconds: isStreamingModel(this.#model)
+              ? RMS_WINDOW_SECONDS
+              : this.#model.input.windowSeconds,
             onAudio: isStreamingModel(this.#model)
               ? (samples) => this.#onStreamingAudio(microphone, samples)
               : null,
@@ -387,12 +389,16 @@ export class Cue extends EventTarget {
     await this.#model.stopStream();
   }
 
+  #isSpeechActive(microphone) {
+    const level = microphone.rms(RMS_WINDOW_SECONDS);
+    return level != null && level >= RMS_THRESHOLD;
+  }
+
   #onStreamingAudio(microphone, samples) {
     if (this.#microphone !== microphone || !this.#streamActive) return;
     try {
       this.#model.addAudio(samples);
-      const recent = microphone.latest(0.25);
-      this.#setSpeechActive(rmsGateOpen(recent, { sampleRate: this.#model.input.sampleRate }));
+      this.#setSpeechActive(this.#isSpeechActive(microphone));
     } catch (error) {
       void this.#fail(error);
     }
@@ -413,17 +419,18 @@ export class Cue extends EventTarget {
   async #runInference() {
     if (!this.#active || !this.#microphone) return;
     const { sampleRate, windowSeconds, minimumSeconds } = this.#model.input;
-    const audio = this.#microphone.latest(windowSeconds);
-    if (!enoughAudioForAsr(audio.length, { sampleRate, minimumSeconds })) {
+    const available = Math.min(this.#microphone.total, this.#microphone.buffer.length);
+    if (!enoughAudioForAsr(available, { sampleRate, minimumSeconds })) {
       this.#scheduleInference();
       return;
     }
-    const speechActive = rmsGateOpen(audio, { sampleRate });
+    const speechActive = this.#isSpeechActive(this.#microphone);
     this.#setSpeechActive(speechActive);
     if (!speechActive) {
       this.#scheduleInference();
       return;
     }
+    const audio = this.#microphone.latest(windowSeconds);
 
     const positionVersion = this.#positionVersion;
     const audioMs = Math.round((audio.length / sampleRate) * 1000);
