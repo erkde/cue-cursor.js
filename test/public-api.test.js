@@ -219,3 +219,116 @@ test('Cue re-prepares after a model runtime failure but not after a microphone e
   assert.equal(prepares, 2);
   assert.equal(cue.state.status, 'listening');
 });
+
+test('terminate overlapping an in-flight stop cannot overwrite the destroyed state', async (t) => {
+  t.mock.method(Microphone, 'prime', async () => {});
+  t.mock.method(Microphone.prototype, 'start', async () => {});
+  let finishMicStop;
+  t.mock.method(Microphone.prototype, 'stop', () => {
+    if (finishMicStop) return Promise.resolve();
+    return new Promise((resolve) => {
+      finishMicStop = resolve;
+    });
+  });
+
+  const cue = createCue({ script: 'one two', model: fakeModel() });
+  await cue.start();
+
+  const stopping = cue.stop();
+  cue.terminate();
+  finishMicStop();
+  await stopping;
+
+  assert.equal(cue.state.status, 'destroyed');
+});
+
+test('stop during streaming startup prevents opening the microphone', async (t) => {
+  t.mock.method(Microphone, 'prime', async () => {});
+  let micStarts = 0;
+  t.mock.method(Microphone.prototype, 'start', async () => {
+    micStarts += 1;
+  });
+
+  let resolveStream;
+  let notifyStreamStarted;
+  const streamStarted = new Promise((resolve) => {
+    notifyStreamStarted = resolve;
+  });
+  let streamStops = 0;
+  const cue = createCue({
+    script: 'one two',
+    model: {
+      input: { mode: 'streaming', sampleRate: 16_000 },
+      async prepare() {},
+      startStream() {
+        notifyStreamStarted();
+        return new Promise((resolve) => {
+          resolveStream = resolve;
+        });
+      },
+      addAudio() {},
+      async stopStream() {
+        streamStops += 1;
+      },
+      async dispose() {},
+    },
+  });
+  t.after(() => cue.destroy());
+
+  const starting = cue.start();
+  await streamStarted;
+  const stopping = cue.stop();
+  resolveStream();
+  await Promise.all([starting, stopping]);
+
+  assert.equal(micStarts, 0);
+  assert.equal(streamStops, 1);
+  assert.equal(cue.state.status, 'ready');
+});
+
+test('rapid start-stop-start during prepare only starts capture and listening once', async (t) => {
+  let primeReleases = 0;
+  t.mock.method(Microphone, 'prime', async () => {});
+  t.mock.method(Microphone, 'releasePrime', async () => {
+    primeReleases += 1;
+  });
+  let micStarts = 0;
+  t.mock.method(Microphone.prototype, 'start', async () => {
+    micStarts += 1;
+  });
+
+  let resolvePrepare;
+  let notifyPrepareStarted;
+  const prepareStarted = new Promise((resolve) => {
+    notifyPrepareStarted = resolve;
+  });
+  const cue = createCue({
+    script: 'one two',
+    model: Object.assign(fakeModel(), {
+      prepare() {
+        notifyPrepareStarted();
+        return new Promise((resolve) => {
+          resolvePrepare = resolve;
+        });
+      },
+    }),
+  });
+  t.after(() => cue.destroy());
+
+  const listeningStates = [];
+  cue.addEventListener('statechange', ({ detail }) => {
+    if (detail.status === 'listening') listeningStates.push(detail);
+  });
+
+  const firstStart = cue.start();
+  await prepareStarted;
+  const stopping = cue.stop();
+  const secondStart = cue.start();
+  resolvePrepare();
+  await Promise.all([firstStart, stopping, secondStart]);
+
+  assert.equal(micStarts, 1);
+  assert.equal(listeningStates.length, 1);
+  assert.equal(primeReleases, 0);
+  assert.equal(cue.state.status, 'listening');
+});

@@ -58,6 +58,7 @@ export class Cue extends EventTarget {
   #prepared = false;
   #preparing = null;
   #active = false;
+  #startGeneration = 0;
   #destroyed = false;
   #microphone = null;
   #streamActive = false;
@@ -124,7 +125,7 @@ export class Cue extends EventTarget {
         if (!this.#active) this.#setState({ status: 'ready' });
       })
       .catch((error) => {
-        if (!this.#destroyed) this.#setState({ status: 'error', error });
+        this.#setState({ status: 'error', error });
         throw error;
       })
       .finally(() => {
@@ -146,39 +147,43 @@ export class Cue extends EventTarget {
     // directly in the initiating click/tap stack on Mobile Safari.
     const prime = Microphone.prime();
     this.#active = true;
-    return this.#finishStart(prime);
+    const generation = ++this.#startGeneration;
+    return this.#finishStart(prime, generation);
   }
 
-  async #finishStart(prime) {
+  async #finishStart(prime, generation) {
     try {
       await prime;
+      if (generation !== this.#startGeneration) return;
       await this.prepare();
-      if (!this.#active) {
-        await Microphone.releasePrime();
-        return;
-      }
+      if (generation !== this.#startGeneration) return;
       await this.#syncCapture();
-      if (!this.#active) return;
+      if (generation !== this.#startGeneration) return;
       this.#setState({ status: 'listening' });
       if (this.#microphone && !isStreamingModel(this.#model)) this.#scheduleInference(0);
     } catch (error) {
+      if (generation !== this.#startGeneration) throw error;
       this.#active = false;
       if (!isAudioError(error)) this.#prepared = false;
       await this.#syncCapture().catch(() => {});
-      await Microphone.releasePrime().catch(() => {});
-      if (!this.#destroyed) this.#setState({ status: 'error', error });
+      this.#setState({ status: 'error', error });
       throw error;
+    } finally {
+      if (!this.#active) await Microphone.releasePrime().catch(() => {});
     }
   }
 
   async stop() {
     this.#assertUsable();
+    const generation = ++this.#startGeneration;
     this.#active = false;
     this.#positionVersion += 1;
     clearTimeout(this.#timer);
     this.#timer = null;
     await this.#syncCapture();
+    if (generation !== this.#startGeneration) return;
     await Microphone.releasePrime();
+    if (generation !== this.#startGeneration) return;
     if (this.#prepared) this.#setState({ status: 'ready' });
     else if (!this.#preparing) this.#setState({ status: 'idle' });
   }
@@ -206,19 +211,23 @@ export class Cue extends EventTarget {
   async destroy() {
     if (this.#destroyed) return;
     await this.stop();
+    if (this.#destroyed) return;
     globalThis.document?.removeEventListener('visibilitychange', this.#visibilityHandler);
     try {
       await this.#model.dispose();
     } finally {
       this.#model.removeEventListener?.('diagnostic', this.#modelDiagnosticHandler);
-      this.#destroyed = true;
-      this.#setState({ status: 'destroyed' });
+      if (!this.#destroyed) {
+        this.#destroyed = true;
+        this.#setState({ status: 'destroyed' });
+      }
     }
   }
 
   terminate() {
     if (this.#destroyed) return;
     this.#active = false;
+    this.#startGeneration += 1;
     this.#positionVersion += 1;
     clearTimeout(this.#timer);
     this.#timer = null;
@@ -248,6 +257,7 @@ export class Cue extends EventTarget {
   }
 
   #setState(state) {
+    if (this.#destroyed && state.status !== 'destroyed') return;
     this.#state = Object.freeze(state);
     this.#emit('statechange', this.#state);
   }
@@ -277,11 +287,17 @@ export class Cue extends EventTarget {
     return !globalThis.document || globalThis.document.visibilityState === 'visible';
   }
 
+  #wantsCapture() {
+    return this.#active && !this.#destroyed && this.#prepared && this.#isVisible();
+  }
+
   #onVisibilityChange() {
     if (!this.#active) return;
     this.#syncCapture()
       .then(() => {
-        if (this.#microphone && !isStreamingModel(this.#model)) this.#scheduleInference(0);
+        if (this.#active && this.#microphone && !isStreamingModel(this.#model)) {
+          this.#scheduleInference(0);
+        }
       })
       .catch((error) => this.#fail(error));
   }
@@ -290,9 +306,14 @@ export class Cue extends EventTarget {
     this.#captureSync = this.#captureSync
       .catch(() => {})
       .then(async () => {
-        const wanted = this.#active && this.#prepared && this.#isVisible();
-        if (wanted && !this.#microphone) {
-          if (isStreamingModel(this.#model)) await this.#startModelStream();
+        if (this.#wantsCapture() && !this.#microphone) {
+          if (isStreamingModel(this.#model)) {
+            await this.#startModelStream();
+            if (!this.#wantsCapture()) {
+              await this.#stopModelStream().catch(() => {});
+              return;
+            }
+          }
           const microphone = new Microphone({
             sampleRate: this.#model.input.sampleRate,
             chunkMs: this.#model.input.chunkMs,
@@ -309,18 +330,15 @@ export class Cue extends EventTarget {
             await this.#stopModelStream().catch(() => {});
             throw error;
           }
+          if (!this.#wantsCapture()) {
+            if (this.#microphone === microphone) this.#microphone = null;
+            await microphone.stop().catch(() => {});
+            await this.#stopModelStream().catch(() => {});
+            return;
+          }
           this.#setCaptureActive(true);
           this.#emitDiagnostic({ kind: 'capture-started' });
-          if (!(this.#active && this.#isVisible())) {
-            this.#microphone = null;
-            const stopping = microphone.stop();
-            this.#setSpeechActive(false);
-            this.#setCaptureActive(false);
-            await stopping;
-            await this.#stopModelStream();
-            this.#emitDiagnostic({ kind: 'capture-stopped' });
-          }
-        } else if (!wanted) {
+        } else if (!this.#wantsCapture()) {
           const microphone = this.#microphone;
           this.#microphone = null;
           clearTimeout(this.#timer);
@@ -477,11 +495,13 @@ export class Cue extends EventTarget {
   }
 
   async #fail(error) {
+    if (this.#destroyed) return;
     this.#active = false;
+    this.#startGeneration += 1;
     if (!isAudioError(error)) this.#prepared = false;
     clearTimeout(this.#timer);
     this.#timer = null;
     await this.#syncCapture().catch(() => {});
-    if (!this.#destroyed) this.#setState({ status: 'error', error });
+    this.#setState({ status: 'error', error });
   }
 }
