@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCue } from '../src/index.js';
+import { Microphone } from '../src/microphone.js';
 
 function fakeModel() {
   return {
@@ -152,4 +153,69 @@ test('a terminated model load cannot overwrite the destroyed state', async () =>
 
   await assert.rejects(preparing, /worker terminated/);
   assert.equal(cue.state.status, 'destroyed');
+});
+
+test('Cue re-prepares after a model runtime failure but not after a microphone error', async (t) => {
+  t.mock.method(Microphone, 'prime', async () => {});
+  let failMic = false;
+  t.mock.method(Microphone.prototype, 'start', async () => {
+    if (failMic) {
+      const error = new Error('Permission denied');
+      error.name = 'NotAllowedError';
+      error.phase = 'microphone';
+      throw error;
+    }
+  });
+
+  let prepares = 0;
+  let prepared = false;
+  let triggerError;
+  const cue = createCue({
+    script: 'alpha bravo',
+    model: {
+      input: { mode: 'streaming', sampleRate: 16_000 },
+      async prepare() {
+        prepares += 1;
+        prepared = true;
+      },
+      async startStream({ onError }) {
+        if (!prepared) throw new Error('Model not prepared');
+        triggerError = onError;
+      },
+      addAudio() {},
+      async stopStream() {},
+      async dispose() {},
+    },
+  });
+  t.after(() => cue.destroy());
+
+  await cue.start();
+  assert.equal(prepares, 1);
+
+  // Simulate a post-prepare worker crash while listening.
+  prepared = false;
+  const errored = new Promise((resolve) => {
+    cue.addEventListener(
+      'statechange',
+      ({ detail }) => {
+        if (detail.status === 'error') resolve(detail.error);
+      },
+      { once: true },
+    );
+  });
+  triggerError(new Error('worker crashed'));
+  await errored;
+
+  await cue.start();
+  assert.equal(prepares, 2);
+  assert.equal(cue.state.status, 'listening');
+
+  // A microphone error should leave the prepared model intact.
+  await cue.stop();
+  failMic = true;
+  await assert.rejects(cue.start(), /Permission denied/);
+  failMic = false;
+  await cue.start();
+  assert.equal(prepares, 2);
+  assert.equal(cue.state.status, 'listening');
 });

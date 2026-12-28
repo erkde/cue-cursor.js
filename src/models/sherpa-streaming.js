@@ -5,6 +5,8 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
   let worker;
   let callbacks;
   let id = 0;
+  let ready = false;
+  let loading = null;
   let rejectLoad;
   let failure;
 
@@ -17,6 +19,8 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
     worker?.terminate();
     worker = null;
     callbacks = null;
+    ready = false;
+    loading = null;
     rejectLoad?.(new Error('Sherpa loading cancelled'));
     rejectLoad = null;
   }
@@ -24,11 +28,17 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
   return {
     input: { mode: 'streaming', sampleRate: 16000, chunkMs },
     prepare({ onProgress } = {}) {
-      if (worker) throw new Error('Sherpa worker is already running');
+      if (ready && worker) return Promise.resolve();
+      if (loading) return loading;
       onProgress?.({ phase: 'download', file: 'English Zipformer (193 MiB)' });
       failure = null;
-      return new Promise((resolve, reject) => {
-        const current = new Worker(workerUrl);
+      let current;
+      try {
+        current = new Worker(workerUrl);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      loading = new Promise((resolve, reject) => {
         rejectLoad = reject;
         worker = current;
         globalThis.document?.addEventListener('visibilitychange', syncVisibility);
@@ -48,6 +58,8 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
           if (data.progress) return onProgress?.(data.progress);
           if (data.ready) {
             globalThis.document?.removeEventListener('visibilitychange', syncVisibility);
+            ready = true;
+            loading = null;
             rejectLoad = null;
             resolve();
           } else if (callbacks && data.id === id) {
@@ -56,9 +68,10 @@ export function sherpaStreaming({ chunkMs = 40, workerUrl = '/sherpa/worker.js',
           }
         };
       });
+      return loading;
     },
     async startStream(options) {
-      if (!worker) throw failure ?? new Error('Prepare Sherpa first.');
+      if (!worker || !ready) throw failure ?? new Error('Prepare Sherpa first.');
       if (callbacks) return;
       callbacks = options ?? {};
       id++;

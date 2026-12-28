@@ -47,6 +47,10 @@ function isStreamingModel(model) {
   return model.input.mode === 'streaming';
 }
 
+function isAudioError(error) {
+  return error?.phase === 'microphone' || error?.phase === 'audio-prime';
+}
+
 export class Cue extends EventTarget {
   #model;
   #matcher = null;
@@ -159,6 +163,7 @@ export class Cue extends EventTarget {
       if (this.#microphone && !isStreamingModel(this.#model)) this.#scheduleInference(0);
     } catch (error) {
       this.#active = false;
+      if (!isAudioError(error)) this.#prepared = false;
       await this.#syncCapture().catch(() => {});
       await Microphone.releasePrime().catch(() => {});
       if (!this.#destroyed) this.#setState({ status: 'error', error });
@@ -473,9 +478,10 @@ export class Cue extends EventTarget {
 
   async #fail(error) {
     this.#active = false;
+    if (!isAudioError(error)) this.#prepared = false;
     clearTimeout(this.#timer);
     this.#timer = null;
     await this.#syncCapture().catch(() => {});
-    this.#setState({ status: 'error', error });
+    if (!this.#destroyed) this.#setState({ status: 'error', error });
   }
 }
