@@ -170,10 +170,7 @@ async function readPart(response, file, bytes, start, size, onChunk) {
   }
 }
 
-async function load() {
-  const wasmPromise = compileWasm();
-  wasmPromise?.catch(() => {});
-  const { parts, totalBytes } = await download('./manifest.json', (response) => response.json());
+async function downloadModel(parts, totalBytes) {
   const bytes = new Uint8Array(totalBytes);
   let loadedBytes = 0;
   let lastReportedBytes = -1;
@@ -193,7 +190,7 @@ async function load() {
   }
 
   // Reserve each destination before awaiting I/O. Responses can arrive in any order.
-  async function fetchParts() {
+  async function fetchNext() {
     while (next < parts.length) {
       const { file, size, integrity } = parts[next++];
       const start = offset;
@@ -210,9 +207,13 @@ async function load() {
       reportProgress(true);
     }
   }
-  const [wasmModule] = await Promise.all([wasmPromise, fetchParts(), fetchParts(), fetchParts()]);
+
+  await Promise.all([fetchNext(), fetchNext(), fetchNext()]);
   if (loadedBytes !== totalBytes) throw new Error('Incomplete Sherpa model');
-  if (resume) await resume.wait;
+  return bytes;
+}
+
+function startRuntime(bytes, wasmModule) {
   self.Module.getPreloadedPackage = () => bytes.buffer;
   if (wasmModule) {
     const wasm = self.WebAssembly;
@@ -228,5 +229,14 @@ async function load() {
   } finally {
     delete self.Module.getPreloadedPackage;
   }
+}
+
+async function load() {
+  const wasmPromise = compileWasm();
+  wasmPromise?.catch(() => {});
+  const { parts, totalBytes } = await download('./manifest.json', (response) => response.json());
+  const [wasmModule, bytes] = await Promise.all([wasmPromise, downloadModel(parts, totalBytes)]);
+  if (resume) await resume.wait;
+  startRuntime(bytes, wasmModule);
 }
 load().catch(fail);
