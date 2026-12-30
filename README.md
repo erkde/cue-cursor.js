@@ -2,9 +2,9 @@
 
 A browser library for building voice-following teleprompters.
 
-Cue listens to microphone audio, matches recognized speech against a script,
-and reports the current word. The application remains responsible for rendering
-the script and deciding how to present or review a reading.
+Cue listens to microphone audio, matches recognized speech against a script in
+the browser, and reports the current word position. Your application stays in
+charge of rendering, scrolling, and presentation.
 
 ## Install
 
@@ -12,7 +12,7 @@ the script and deciding how to present or review a reading.
 npm install cue-cursor.js
 ```
 
-## Create a cursor
+## Quick start
 
 ```js
 import { createCue } from 'cue-cursor.js';
@@ -26,44 +26,49 @@ const cue = createCue({
 cue.addEventListener('positionchange', ({ detail }) => {
   highlightWord(detail.position);
 });
-```
 
-`positionchange` reports the script position whenever speech or an explicit
-`seek()` moves the cursor. Cue includes model adapters for
-[Sherpa streaming](#sherpa-streaming), [Moonshine streaming](#moonshine-streaming),
-and [Moonshine](#moonshine-model).
-
-## Start and stop listening
-
-Call `start()` directly from a click or tap. Browsers generally require a user
-gesture before they allow microphone capture.
-
-```js
+// Call start() directly from a click or tap so the browser allows mic capture.
 startButton.addEventListener('click', () => void cue.start());
 stopButton.addEventListener('click', () => void cue.stop());
 ```
 
-`stop()` pauses listening without discarding the model or script. The same Cue
-instance can be started again.
+`positionchange` fires whenever speech or an explicit `seek()` moves the cursor.
+`stop()` pauses listening without discarding the loaded model or script, so the
+same instance can be started again.
+
+## Supported models
+
+Cue requires an explicit model adapter so unused runtimes stay out of your
+bundle. Pick the adapter that fits your latency and hosting setup:
+
+| Model                                       | Import                                     | Mode           | First download            | Hosting requirements      | Best for                       |
+| ------------------------------------------- | ------------------------------------------ | -------------- | ------------------------- | ------------------------- | ------------------------------ |
+| [Sherpa streaming](#sherpa-streaming)       | `cue-cursor.js/models/sherpa-streaming`    | Streaming      | ~193 MiB (self-hosted)    | WASM SIMD + static assets | Lowest-latency live tracking   |
+| [Moonshine streaming](#moonshine-streaming) | `cue-cursor.js/models/moonshine-streaming` | Streaming      | Tiny or ~165 MB Small     | HTTPS + COOP/COEP headers | Streaming without staging bins |
+| [Moonshine (batch)](#moonshine-batch)       | `cue-cursor.js/models/moonshine`           | Sliding window | Tiny ONNX (CDN or hosted) | Plain HTTPS (no headers)  | Quickest setup / simple hosts  |
+
+A combined `cue-cursor.js/models` export is also available, though direct
+subpath imports keep other adapters out of your module graph.
+
+## Core usage
 
 ### Prepare ahead of time
 
-Call `prepare()` when the application should load and warm the model ahead of time:
+Call `prepare()` if you want to download and warm the model before the user
+presses start:
 
 ```js
 await cue.prepare();
 ```
 
-A later call to `start()` will then request microphone access and begin listening
-without waiting for model preparation.
+A later `start()` then opens the microphone immediately without waiting for
+model startup.
 
-## Provide a script
+### Provide or replace a script
 
-Pass plain text when creating Cue, or replace it later with `setScript()`.
-Stop listening before replacing the script.
-
-Rich-text applications can provide explicit words with stable keys that map
-back to rendered elements:
+Pass plain text when creating Cue, or replace it later with `setScript()`
+(stop listening first). Rich-text apps can supply explicit words with stable
+keys that map back to rendered elements:
 
 ```js
 cue.setScript([
@@ -72,20 +77,41 @@ cue.setScript([
 ]);
 ```
 
+Use `cue.seek(index)` to jump to a specific word position explicitly.
+
+### Cleanup and page lifecycle
+
+Use `destroy()` for normal shutdown when you can wait for the model to dispose
+cleanly:
+
+```js
+await cue.destroy();
+```
+
+Use `terminate()` in `pagehide` when the model worker must stop synchronously:
+
+```js
+window.addEventListener('pagehide', () => cue.terminate());
+```
+
+Termination permanently destroys that instance. If the page is restored from
+the back/forward cache, create a new instance in `pageshow` before listening
+again.
+
 ## Events
 
 | Event                  | What it reports                                       |
 | ---------------------- | ----------------------------------------------------- |
-| `capturechange`        | Microphone capture actually starting or stopping      |
-| `diagnostic`           | Privacy-safe runtime metadata and performance timings |
 | `positionchange`       | Cursor movement caused by speech or `seek()`          |
-| `speechactivitychange` | Transitions from Cue's audio gate                     |
 | `statechange`          | Model preparation, listening, errors, and shutdown    |
+| `capturechange`        | Microphone capture actually starting or stopping      |
+| `speechactivitychange` | Transitions from Cue's audio gate                     |
 | `transcript`           | Recognized text and its script-match observation      |
+| `diagnostic`           | Privacy-safe runtime metadata and performance timings |
 
 ### Capture and speech activity
 
-Requested listening and actual microphone capture are not always the same. The
+Requested listening and actual microphone capture are not always the same: the
 model may still be preparing, or the page may have become hidden.
 
 ```js
@@ -119,37 +145,33 @@ cue.addEventListener('transcript', ({ detail, timeStamp }) => {
 });
 ```
 
-The outcomes are:
+Outcomes:
 
 - `moved`: the cursor moved to the matched position.
 - `stationary`: the transcript matched the current position.
-- `held`: speech matched slightly behind, but Cue held the cursor steady.
+- `held`: speech matched slightly behind, so Cue held the cursor steady.
 - `unmatched`: Cue found no confident script position.
 
-`candidatePosition` is where the transcript matched. `position` is where Cue
-actually left the cursor. They differ for a `held` result.
-
-When several passages score equally, Cue prefers the match nearest the cursor.
-If two matches are equally close, it prefers the one ahead.
+`candidatePosition` is where the transcript matched; `position` is where Cue
+left the cursor (they differ on `held`). When several passages score equally,
+Cue prefers the match nearest the cursor, breaking ties forward.
 
 For streaming results with a `lineId`, Cue matches up to 14 words across the
 current line and recent finalized lines. A partial revision replaces the current
-line for matching. Transcript events still contain only the current line's text.
-Seeking, replacing the script, or starting a new stream clears this context.
+line for matching, while `transcript` events still report only the current
+line's text. Seeking, replacing the script, or starting a new stream clears
+this context.
 
 ### Reading-session timelines
 
-Every browser event includes a monotonic `timeStamp`. Applications can combine
-those timestamps into reading-session histories, overlays, or review tools.
-
-Cue deliberately does not decide what constitutes a session, pause, mistake,
-or reread. For example, an application may treat each capture period as a new
-session, or combine several capture periods into one review.
+Every event includes a monotonic `timeStamp` so applications can build
+reading-session histories, overlays, or review tools. Cue deliberately does not
+define what counts as a session, pause, mistake, or reread.
 
 ### Diagnostics
 
-Diagnostics contain model/runtime metadata and timings. They never contain
-audio or recognized text.
+`diagnostic` events report model/runtime metadata and timings. They never
+contain audio or recognized text.
 
 ```js
 cue.addEventListener('diagnostic', ({ detail }) => {
@@ -157,34 +179,12 @@ cue.addEventListener('diagnostic', ({ detail }) => {
 });
 ```
 
-## Cleanup and page lifecycle
+## Model setup
 
-### Normal shutdown
+### Sherpa streaming
 
-Use `destroy()` when the application can wait for the model to dispose cleanly:
-
-```js
-await cue.destroy();
-```
-
-### Leaving the page
-
-Use `terminate()` when a `pagehide` handler must stop the model worker
-synchronously:
-
-```js
-window.addEventListener('pagehide', () => cue.terminate());
-```
-
-Termination permanently destroys that Cue instance. If the page is restored
-from the back/forward cache, create a new instance during `pageshow` before
-listening again.
-
-## Sherpa streaming
-
-Use the Sherpa streaming adapter for low-latency browser recognition with the
-English Zipformer model. For an installed package, run the setup script from
-your app root to stage the model and worker in a static directory:
+Low-latency English Zipformer streaming in a browser worker. Stage the pinned
+model and worker into your app's static directory:
 
 ```sh
 sh node_modules/cue-cursor.js/scripts/setup-sherpa.sh "" public/sherpa
@@ -203,28 +203,27 @@ startButton.onclick = () => cue.start();
 stopButton.onclick = () => cue.stop();
 ```
 
-Serve the entire directory on the app origin in a browser with WASM SIMD. The
-worker downloads about 193 MiB on first use and resumes interrupted parts if the
-page is hidden. Cache the content-hashed model parts and serve the worker,
-manifest, and runtime together. The model and WASM are excluded from the npm
-package. The setup script verifies the pinned
-[Sherpa release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23).
-Pass an existing archive as the first argument to install offline.
+Serve the entire staged directory from your app origin in a browser with WASM
+SIMD. The worker downloads about 193 MiB on first use and resumes interrupted
+parts if the page is hidden. Cache the content-hashed model parts and serve the
+worker, manifest, and runtime together. Model and WASM assets are excluded from
+the npm package; the setup script verifies the pinned
+[Sherpa release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23)
+(pass an existing archive as the first argument to install offline).
 
-## Moonshine streaming
+### Moonshine streaming
 
-Use the streaming adapter to follow partial transcripts in a browser worker.
-Moonshine defaults to English Tiny. Use `moonshineStreaming({ size: 'small' })`
-for English Small (about 165 MB of model files). Use HTTPS or localhost for microphone capture. Serve your page
-with the following response headers, including in production:
+Streaming partial transcripts in a browser worker. Defaults to English Tiny;
+pass `moonshineStreaming({ size: 'small' })` for English Small (~165 MB).
+Requires HTTPS (or localhost) and cross-origin isolation headers, including in
+production:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-For Vite, add the included worker and WASM plugin to your app's configuration.
-The headers below also enable cross-origin isolation during development and preview.
+For Vite, add the included plugin and headers:
 
 ```js
 import { defineConfig } from 'vite';
@@ -255,34 +254,25 @@ startButton.onclick = () => cue.start();
 stopButton.onclick = () => cue.stop();
 ```
 
-The first preparation downloads model files from the Moonshine catalog. You can
-supply a URL map with `modelFiles` for self-hosting. The stream accepts mono
+First preparation downloads model files from the Moonshine catalog (or from a
+URL map passed via `modelFiles` for self-hosting). The stream accepts mono
 16 kHz audio by default and requests updates every 0.5 seconds.
 
-## Moonshine model
-
-Importing the adapter directly keeps the model boundary explicit:
+### Moonshine (batch)
 
 ```js
 import { moonshine } from 'cue-cursor.js/models/moonshine';
 ```
 
-The shorter `cue-cursor.js/models` export is also available. A direct import
-ensures future built-in models cannot enter the same module graph accidentally.
-
-### Runtime assets
-
-Moonshine loads its pinned Transformers.js runtime as a separate, lazy browser
-asset. The ONNX Runtime WASM binary remains an external download and uses the
-pinned Transformers.js CDN location by default.
-
-For self-hosting, the adapter accepts `runtimeUrl`, `modelBaseUrl`,
-`wasmBaseUrl`, and `wasmPaths`. It does not assume a hosting provider or proxy.
+Loads its pinned Transformers.js runtime as a separate, lazy browser asset.
+The ONNX Runtime WASM binary is fetched from the pinned Transformers.js CDN by
+default. For self-hosting, pass `runtimeUrl`, `modelBaseUrl`, `wasmBaseUrl`,
+and `wasmPaths`; the adapter does not assume any hosting provider or proxy.
 
 ## Local development
 
-The included demo is a development harness. It has no Cloudflare configuration,
-service worker, analytics, or deployment setup.
+The included demo is a development harness with no deployment setup, service
+worker, or analytics.
 
 ```sh
 npm install
@@ -292,20 +282,21 @@ npm run dev
 Open the URL printed by Vite, load the sample script, and select **Start
 listening**. The first start downloads and warms the default Moonshine model.
 
-### Testing Sherpa in the library demo
+### Testing Sherpa in the demo
 
-Run `npm run setup:sherpa` once on macOS or Linux to download and verify
-the English Zipformer WASM bundle (167 MiB compressed). The extracted assets
-stay in the ignored `demo/public/sherpa/` directory. Use a browser with WASM SIMD.
+Run `npm run setup:sherpa` once on macOS or Linux to download and verify the
+English Zipformer WASM bundle (167 MiB compressed) into the ignored
+`demo/public/sherpa/` directory. Requires a browser with WASM SIMD.
 
 Run `npm run dev` and append `?sherpa=40` to the demo URL, or use the model
-selector to compare 20, 40, 80 and 128 ms chunks. Changing the selection reloads
-the demo and keeps your script in session storage. Stop listening before switching.
+selector to compare 20, 40, 80, and 128 ms chunks. Changing the selection
+reloads the demo and keeps your script in session storage (stop listening before
+switching).
 
 Audio per decode measures how much audio arrived since the last recognition
-pass. Inference measures worker processing time for the triggering chunk.
-Neither measures word-to-cursor latency. This model typically decodes every
-320 ms after startup.
+pass, and inference measures worker processing time for that chunk; neither
+measures word-to-cursor latency. This model typically decodes every 320 ms after
+startup.
 
 ## Commands
 
