@@ -2,7 +2,7 @@ const readonly = 'readonly';
 
 export default [
   {
-    ignores: ['demo/public/sherpa/**', 'dist/**', 'node_modules/**'],
+    ignores: ['demo/public/sherpa/**', 'demo/public/tinyasr/**', 'dist/**', 'node_modules/**'],
   },
   {
     files: ['**/*.js'],
@@ -13,10 +13,15 @@ export default [
         AudioContext: readonly,
         AudioWorkletNode: readonly,
         AudioWorkletProcessor: readonly,
+        Blob: readonly,
         CustomEvent: readonly,
+        DecompressionStream: readonly,
         DOMException: readonly,
         Event: readonly,
         EventTarget: readonly,
+        Response: readonly,
+        TextDecoder: readonly,
+        TextEncoder: readonly,
         URL: readonly,
         WebAssembly: readonly,
         Worker: readonly,

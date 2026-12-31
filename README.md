@@ -41,11 +41,12 @@ same instance can be started again.
 Cue requires an explicit model adapter so unused runtimes stay out of your
 bundle. Pick the adapter that fits your latency and hosting setup:
 
-| Model                                       | Import                                     | Mode           | First download            | Hosting requirements      | Best for                       |
-| ------------------------------------------- | ------------------------------------------ | -------------- | ------------------------- | ------------------------- | ------------------------------ |
-| [Sherpa streaming](#sherpa-streaming)       | `cue-cursor.js/models/sherpa-streaming`    | Streaming      | ~193 MiB (self-hosted)    | WASM SIMD + static assets | Lowest-latency live tracking   |
-| [Moonshine streaming](#moonshine-streaming) | `cue-cursor.js/models/moonshine-streaming` | Streaming      | Tiny or ~165 MB Small     | HTTPS + COOP/COEP headers | Streaming without staging bins |
-| [Moonshine (batch)](#moonshine-batch)       | `cue-cursor.js/models/moonshine`           | Sliding window | Tiny ONNX (CDN or hosted) | Plain HTTPS (no headers)  | Quickest setup / simple hosts  |
+| Model                                       | Import                                     | Mode           | First download            | Hosting requirements      | Best for                        |
+| ------------------------------------------- | ------------------------------------------ | -------------- | ------------------------- | ------------------------- | ------------------------------- |
+| [TinyASR streaming](#tinyasr-streaming)     | `cue-cursor.js/models/tinyasr`             | Streaming      | ~35 MB (self-hosted)      | WASM SIMD + static assets | Compact download & multilingual |
+| [Sherpa streaming](#sherpa-streaming)       | `cue-cursor.js/models/sherpa-streaming`    | Streaming      | ~193 MB (self-hosted)     | WASM SIMD + static assets | Lowest-CPU live tracking        |
+| [Moonshine streaming](#moonshine-streaming) | `cue-cursor.js/models/moonshine-streaming` | Streaming      | Tiny or ~165 MB Small     | HTTPS + COOP/COEP headers | Streaming without staging bins  |
+| [Moonshine (batch)](#moonshine-batch)       | `cue-cursor.js/models/moonshine`           | Sliding window | Tiny ONNX (CDN or hosted) | Plain HTTPS (no headers)  | Quickest setup / simple hosts   |
 
 A combined `cue-cursor.js/models` export is also available, though direct
 subpath imports keep other adapters out of your module graph.
@@ -181,6 +182,37 @@ cue.addEventListener('diagnostic', ({ detail }) => {
 
 ## Model setup
 
+### TinyASR streaming
+
+Compact INT4 Zipformer streaming in a browser worker (~35 MB first download for
+the English/Russian/Ukrainian pack + Silero VAD, Apache-2.0). Stage the pinned
+model, WASM runtime, and worker into your app's static directory:
+
+```sh
+sh node_modules/cue-cursor.js/scripts/setup-tinyasr.sh "" public/tinyasr
+```
+
+```js
+import { createCue } from 'cue-cursor.js';
+import { tinyasrStreaming } from 'cue-cursor.js/models/tinyasr';
+
+const cue = createCue({
+  script: 'Start here and follow the words as you read.',
+  model: tinyasrStreaming({ language: 'en', chunkMs: 40, workerUrl: '/tinyasr/worker.js' }),
+});
+cue.addEventListener('positionchange', ({ detail }) => highlightWord(detail.position));
+startButton.onclick = () => cue.start();
+stopButton.onclick = () => cue.stop();
+```
+
+Serve the entire staged directory from your app origin in a browser with WASM
+SIMD (Relaxed SIMD is selected automatically where supported; no COOP/COEP
+headers required). The worker downloads about 35 MB on first use, verifies
+content hashes, and resumes interrupted parts if the page is hidden. Model and
+WASM assets are excluded from the npm package; the setup script verifies pinned
+SHA-256 checksums from [tinyasr](https://github.com/dkaraush/tinyasr) (pass a
+local checkout directory as the first argument to install offline).
+
 ### Sherpa streaming
 
 Low-latency English Zipformer streaming in a browser worker. Stage the pinned
@@ -204,7 +236,7 @@ stopButton.onclick = () => cue.stop();
 ```
 
 Serve the entire staged directory from your app origin in a browser with WASM
-SIMD. The worker downloads about 193 MiB on first use and resumes interrupted
+SIMD. The worker downloads about 193 MB on first use and resumes interrupted
 parts if the page is hidden. Cache the content-hashed model parts and serve the
 worker, manifest, and runtime together. Model and WASM assets are excluded from
 the npm package; the setup script verifies the pinned
@@ -285,7 +317,7 @@ listening**. The first start downloads and warms the default Moonshine model.
 ### Testing Sherpa in the demo
 
 Run `npm run setup:sherpa` once on macOS or Linux to download and verify the
-English Zipformer WASM bundle (167 MiB compressed) into the ignored
+English Zipformer WASM bundle (167 MB compressed) into the ignored
 `demo/public/sherpa/` directory. Requires a browser with WASM SIMD.
 
 Run `npm run dev` and append `?sherpa=40` to the demo URL, or use the model

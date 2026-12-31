@@ -53,6 +53,10 @@
     "./models/sherpa-streaming": {
       "types": "./src/models/sherpa-streaming.d.ts",
       "import": "./dist/models/sherpa-streaming.js"
+    },
+    "./models/tinyasr": {
+      "types": "./src/models/tinyasr.d.ts",
+      "import": "./dist/models/tinyasr.js"
     }
   },
   "files": [
@@ -65,7 +69,11 @@
     "src/models/sherpa-streaming.d.ts",
     "src/models/sherpa-worker.js",
     "scripts/setup-sherpa.sh",
-    "scripts/split-sherpa.js"
+    "scripts/split-sherpa.js",
+    "src/models/tinyasr.d.ts",
+    "src/models/tinyasr-worker.js",
+    "scripts/setup-tinyasr.sh",
+    "scripts/split-tinyasr.js"
   ],
   "scripts": {
     "dev": "vite demo",
@@ -77,7 +85,8 @@
     "size": "npm run build && node scripts/report-size.js",
     "prepack": "npm run format:check && npm run lint && npm test && npm run build",
     "package:check": "npm pack --dry-run",
-    "setup:sherpa": "sh scripts/setup-sherpa.sh"
+    "setup:sherpa": "sh scripts/setup-sherpa.sh",
+    "setup:tinyasr": "sh scripts/setup-tinyasr.sh"
   },
   "devDependencies": {
     "@huggingface/transformers": "4.3.2",

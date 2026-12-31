@@ -3,3 +3,4 @@ dist/
 .DS_Store
 cue-cursor.*.tgz
 demo/public/sherpa/
+demo/public/tinyasr/
