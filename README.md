@@ -341,8 +341,8 @@ measures word-to-cursor latency.
 ## Benchmarks
 
 A local benchmark suite lives in `benchmarks/` (excluded from the published npm
-package) for comparing speech models side by side through the real browser
-pipeline (`AudioWorklet`, Web Workers, and Cue's `Matcher`):
+package) for comparing Cue's model adapters end to end through the real browser
+pipeline (`AudioWorklet`, Web Workers, adapter framing, and Cue's `Matcher`):
 
 ```sh
 npm run bench:audio                        # macOS: synthesize 16 kHz mono WAV from benchmarks/scripts/default.txt
@@ -379,8 +379,9 @@ while speech is active (so _Stalls > 2 s_ captures noticeable pauses in
 tracking); _Step_ is words advanced per cursor move (_Jumps > 5_ and _Backward_
 flag abrupt catch-ups or reversals); _Infer_ is worker decode time per emitted
 transcript, not end-to-end word latency. Synthetic TTS speech is cleaner than
-live room audio, so treat these numbers as a controlled relative comparison
-across adapters.
+live room audio, and each adapter shapes its model's output for Cue differently,
+so treat these numbers as a controlled comparison of Cue's shipped adapters
+rather than standalone ASR benchmarks.
 
 ## Commands
 
