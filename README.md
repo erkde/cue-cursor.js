@@ -6,6 +6,16 @@ Cue listens to microphone audio, matches recognized speech against a script in
 the browser, and reports the current word position. Your application stays in
 charge of rendering, scrolling, and presentation.
 
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Supported models](#supported-models)
+- [Core usage](#core-usage)
+- [Events](#events)
+- [Model setup](#model-setup)
+- [Local development](#local-development)
+- [Benchmarks](#benchmarks)
+- [Commands](#commands)
+
 ## Install
 
 ```sh
@@ -303,8 +313,8 @@ and `wasmPaths`; the adapter does not assume any hosting provider or proxy.
 
 ## Local development
 
-The included demo is a development harness with no deployment setup, service
-worker, or analytics.
+The included demo is a minimal development example with no deployment setup,
+service worker, or analytics.
 
 ```sh
 npm install
@@ -314,26 +324,71 @@ npm run dev
 Open the URL printed by Vite, load the sample script, and select **Start
 listening**. The first start downloads and warms the default Moonshine model.
 
-### Testing Sherpa in the demo
+### Testing TinyASR and Sherpa in the demo
 
-Run `npm run setup:sherpa` once on macOS or Linux to download and verify the
-English Zipformer WASM bundle (167 MB compressed) into the ignored
-`demo/public/sherpa/` directory. Requires a browser with WASM SIMD.
+Run `npm run setup:tinyasr` (~35 MB into ignored `demo/public/tinyasr/`) or
+`npm run setup:sherpa` (167 MB compressed into ignored `demo/public/sherpa/`)
+once on macOS or Linux. Both require a browser with WASM SIMD.
 
-Run `npm run dev` and append `?sherpa=40` to the demo URL, or use the model
-selector to compare 20, 40, 80, and 128 ms chunks. Changing the selection
-reloads the demo and keeps your script in session storage (stop listening before
-switching).
+Run `npm run dev` and pick a model from the selector (or append `?model=tinyasr`
+or `?sherpa=40` to the demo URL). Changing the selection reloads the demo and
+keeps your script in session storage (stop listening before switching).
 
 Audio per decode measures how much audio arrived since the last recognition
 pass, and inference measures worker processing time for that chunk; neither
-measures word-to-cursor latency. This model typically decodes every 320 ms after
-startup.
+measures word-to-cursor latency.
+
+## Benchmarks
+
+A local benchmark suite lives in `benchmarks/` (excluded from the published npm
+package) for comparing speech models side by side through the real browser
+pipeline (`AudioWorklet`, Web Workers, and Cue's `Matcher`):
+
+```sh
+npm run bench:audio                        # macOS: synthesize 16 kHz mono WAV from benchmarks/scripts/default.txt
+npm run bench                              # run staged models headlessly in Chrome and print a table
+npm run bench -- tinyasr-40 sherpa-40      # benchmark specific models (see --list)
+npm run bench:ui                           # optional interactive browser harness (live mic or mobile testing)
+```
+
+Both commands reuse staged assets from `demo/public/`, enable COOP/COEP headers
+for Moonshine streaming, and replay synthetic fixtures from the ignored
+`benchmarks/fixtures/` directory (or any file passed via `--fixture`) at 1× real
+time.
+
+### Reference run
+
+Measured on a 14-core Apple M4 Max in headless Chrome replaying the 246-word
+`benchmarks/scripts/default.txt` synthesized via macOS `say` at 165 WPM
+(91.7 s clip) via:
+
+```sh
+npm run bench -- tinyasr-40 sherpa-40 moonshine-stream-tiny-500 moonshine-stream-small-250 moonshine-batch
+```
+
+| Model                              | Coverage | Infer p50 / p90 | Speech gap p50 / p90 / max | Stalls > 2 s | Step p50 / p90 / max | Jumps > 5 | Backward | Unmatched |
+| ---------------------------------- | -------: | --------------: | -------------------------: | -----------: | -------------------: | --------: | -------: | --------: |
+| TinyASR · 40 ms                    |     100% |    146 / 227 ms |        369 / 678 / 1274 ms |            0 |            1 / 2 / 3 |         0 |        0 |         1 |
+| Sherpa Zipformer · 40 ms           |     100% |      51 / 53 ms |        321 / 641 / 1056 ms |            0 |            1 / 2 / 3 |         0 |        0 |         5 |
+| Moonshine Tiny streaming · 500 ms  |     100% |      43 / 66 ms |       516 / 1017 / 2246 ms |            2 |           2 / 3 / 11 |         1 |        0 |         3 |
+| Moonshine Small streaming · 250 ms |     100% |    112 / 149 ms |        279 / 712 / 3070 ms |            1 |            1 / 2 / 7 |         1 |        0 |        11 |
+| Moonshine Tiny · batch             |     100% |    122 / 135 ms |        318 / 913 / 4969 ms |            2 |           1 / 3 / 12 |         3 |        1 |        22 |
+
+**Reading the metrics:** _Speech gap_ measures time between cursor advances
+while speech is active (so _Stalls > 2 s_ captures noticeable pauses in
+tracking); _Step_ is words advanced per cursor move (_Jumps > 5_ and _Backward_
+flag abrupt catch-ups or reversals); _Infer_ is worker decode time per emitted
+transcript, not end-to-end word latency. Synthetic TTS speech is cleaner than
+live room audio, so treat these numbers as a controlled relative comparison
+across adapters.
 
 ## Commands
 
 ```sh
 npm test              # unit tests
+npm run bench         # headless CLI benchmark comparison table
+npm run bench:ui      # interactive browser benchmark harness
+npm run bench:audio   # synthesize local TTS fixture (macOS)
 npm run build         # build and validate package output
 npm run size          # report raw, gzip, and Brotli sizes
 npm run package:check # run release checks and inspect package contents

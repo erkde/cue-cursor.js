@@ -1,0 +1,9 @@
+Welcome to the Cue speech recognition benchmark. This script is designed to test how smoothly a browser teleprompter tracks spoken words from start to finish without freezing, jumping ahead, or drifting backward.
+
+Every model makes a different trade-off between download size, memory use, processor load, and word latency. Some models emit words quickly in forty millisecond chunks, while others wait for a longer window of audio before revising the sentence. A good teleprompter cursor should move at a steady pace as you read, pause quietly when you take a breath, and recover quickly if you stumble over a phrase.
+
+To test disambiguation, this paragraph repeats a few familiar words on purpose. When you read the same phrase twice, the matcher should move forward rather than snapping back to the earlier line. If the matcher holds steady during a short pause, the speaker stays relaxed instead of chasing a nervous highlight across the screen.
+
+Numbers, contractions, and technical terms are another common source of drift. It's easy for a compact model to mishear forty milliseconds, sixteen kilohertz, or WebAssembly synchronization when someone speaks briskly. Even when one or two words drop out, the surrounding context should carry the cursor smoothly through the sentence.
+
+Finally, we finish with a calm closing section so we can measure trailing latency at the end of a recording. Keep a natural, even cadence all the way to the final period, and verify that the cursor lands cleanly on the very last word.

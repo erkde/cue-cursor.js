@@ -13,6 +13,9 @@
   "contributors": [
     {
       "name": "OpenAI Codex"
+    },
+    {
+      "name": "Google Antigravity"
     }
   ],
   "license": "Apache-2.0",
@@ -77,6 +80,9 @@
   ],
   "scripts": {
     "dev": "vite demo",
+    "bench": "node benchmarks/cli.js",
+    "bench:ui": "vite --config benchmarks/vite.config.js",
+    "bench:audio": "sh scripts/generate-bench-audio.sh",
     "build": "vite build && node scripts/validate-dist.js",
     "format": "prettier . --write",
     "format:check": "prettier . --check",

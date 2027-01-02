@@ -1,4 +1,5 @@
 import { sherpaStreaming } from '../src/models/sherpa-streaming.js';
+import { tinyasrStreaming } from '../src/models/tinyasr.js';
 import { createCue } from '../src/index.js';
 import { moonshine } from '../src/models/index.js';
 
@@ -15,12 +16,15 @@ const metrics = document.querySelector('#metrics');
 const url = new URL(window.location.href);
 const chunkMs = Number(url.searchParams.get('sherpa'));
 const useSherpa = [20, 40, 80, 128].includes(chunkMs);
-selector.value = useSherpa ? String(chunkMs) : 'moonshine';
+const useTinyAsr = !useSherpa && url.searchParams.get('model') === 'tinyasr';
+selector.value = useSherpa ? String(chunkMs) : useTinyAsr ? 'tinyasr' : 'moonshine';
 scriptInput.value = window.sessionStorage.getItem('cue-demo-script') ?? scriptInput.value;
 selector.addEventListener('change', () => {
   window.sessionStorage.setItem('cue-demo-script', scriptInput.value);
-  if (selector.value === 'moonshine') url.searchParams.delete('sherpa');
-  else url.searchParams.set('sherpa', selector.value);
+  url.searchParams.delete('sherpa');
+  url.searchParams.delete('model');
+  if (selector.value === 'tinyasr') url.searchParams.set('model', 'tinyasr');
+  else if (selector.value !== 'moonshine') url.searchParams.set('sherpa', selector.value);
   window.location.assign(url.href);
 });
 function showPass({ audioMs, inferenceMs }) {
@@ -28,9 +32,15 @@ function showPass({ audioMs, inferenceMs }) {
     'Audio per decode: ' + audioMs + ' ms · Inference: ' + inferenceMs.toFixed(1) + ' ms';
 }
 
+const model = useSherpa
+  ? sherpaStreaming({ chunkMs, onPass: showPass })
+  : useTinyAsr
+    ? tinyasrStreaming({ chunkMs: 40, onPass: showPass })
+    : moonshine();
+
 const cue = createCue({
   script: scriptInput.value,
-  model: useSherpa ? sherpaStreaming({ chunkMs, onPass: showPass }) : moonshine(),
+  model,
 });
 
 let wordElements = [];
@@ -81,7 +91,9 @@ cue.addEventListener('statechange', ({ detail }) => {
 });
 
 cue.addEventListener('transcript', ({ detail }) => {
-  if (!useSherpa) metrics.textContent = 'Inference: ' + detail.inferenceMs.toFixed(1) + ' ms';
+  if (!useSherpa && !useTinyAsr) {
+    metrics.textContent = 'Inference: ' + detail.inferenceMs.toFixed(1) + ' ms';
+  }
   transcript.textContent = detail.text;
 });
 

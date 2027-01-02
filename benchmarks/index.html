@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>cue-cursor.js benchmarks</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>cue-cursor.js benchmarks</h1>
+      </header>
+
+      <section class="section" aria-label="Benchmark setup">
+        <div class="row">
+          <label class="field">
+            <span>Model</span>
+            <select id="model"></select>
+          </label>
+
+          <label class="field">
+            <span>Input</span>
+            <select id="input-mode">
+              <option value="file">Audio file (1× real time)</option>
+              <option value="mic">Microphone</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Run label</span>
+            <input id="run-label" type="text" autocomplete="off" />
+          </label>
+        </div>
+
+        <div id="file-controls" class="row file-row">
+          <label class="field">
+            <span>Fixture (<code>benchmarks/fixtures/</code>)</span>
+            <select id="fixture-select">
+              <option value="">None — run npm run bench:audio</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Local audio file</span>
+            <input id="audio-file" type="file" accept="audio/*" />
+          </label>
+
+          <label class="check align-end">
+            <input id="monitor-audio" type="checkbox" />
+            <span>Monitor audio</span>
+          </label>
+        </div>
+
+        <div class="script-block">
+          <div class="bar">
+            <label for="script">Script</label>
+            <button id="reset-script" type="button" class="small">Reset default</button>
+          </div>
+          <textarea id="script" rows="5"></textarea>
+        </div>
+
+        <div class="actions">
+          <button id="start" type="button" class="primary">Start run</button>
+          <button id="stop" type="button" disabled>Stop</button>
+          <button id="load" type="button">Load script</button>
+          <button id="download" type="button" disabled>Download JSON</button>
+          <label class="check">
+            <input id="include-transcript" type="checkbox" />
+            <span>Include transcripts</span>
+          </label>
+        </div>
+
+        <div class="live-meta">
+          <span id="status" role="status">Idle</span>
+          <span id="file-status" class="muted"></span>
+          <span id="metrics" class="mono muted"></span>
+        </div>
+
+        <div id="playback-wrap" class="playback-wrap" hidden>
+          <progress id="playback-progress" max="1" value="0"></progress>
+          <span id="playback-time" class="mono muted">0:00 / 0:00</span>
+        </div>
+
+        <p id="transcript" class="transcript" aria-live="polite"></p>
+      </section>
+
+      <section class="section" aria-label="Latest benchmark summary">
+        <h2>Latest run</h2>
+        <pre id="summary" class="summary">No completed runs yet.</pre>
+      </section>
+
+      <section class="section" aria-label="Session comparison">
+        <div class="bar">
+          <h2>Session runs</h2>
+          <div class="actions inline">
+            <button id="download-all" type="button" class="small" disabled>Download all</button>
+            <button id="clear-runs" type="button" class="small" disabled>Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Input</th>
+                <th>Dur</th>
+                <th>Cov</th>
+                <th>Infer p50/p90</th>
+                <th>Pass p50/p90</th>
+                <th>Gap p50/p90/max</th>
+                <th>&gt;2s</th>
+                <th>Step p50/p90/max</th>
+                <th>Jumps &gt;5</th>
+                <th>Back</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="runs-body">
+              <tr>
+                <td colspan="12" class="empty">No runs yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" aria-label="Live teleprompter">
+        <h2>Prompter</h2>
+        <div id="prompter" class="prompter"></div>
+      </section>
+    </main>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

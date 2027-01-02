@@ -4,3 +4,4 @@ dist/
 cue-cursor.*.tgz
 demo/public/sherpa/
 demo/public/tinyasr/
+benchmarks/fixtures/
